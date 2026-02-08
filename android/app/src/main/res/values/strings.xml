@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Reel Tracker</string>
+    <string name="accessibility_service_description">This service tracks scroll events in Instagram and YouTube to help you monitor and limit your daily reel/short viewing. It counts each scroll as one reel viewed and blocks the app when your daily limit is reached.</string>
+</resources>
