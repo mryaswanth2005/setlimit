@@ -1,12 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reel_tracker/models/app_counter.dart';
+import 'package:reel_tracker/models/app_limit.dart';
 import 'package:reel_tracker/models/app_settings.dart';
 import 'package:reel_tracker/models/daily_usage.dart';
 import 'package:reel_tracker/services/method_channel_service.dart';
 import 'package:reel_tracker/services/storage_service.dart';
 import 'package:reel_tracker/services/usage_history_service.dart';
-import 'package:reel_tracker/services/rewarded_ad_service.dart';
 
 /// Provider for managing app state
 class AppStateProvider extends ChangeNotifier {
@@ -33,6 +33,10 @@ class AppStateProvider extends ChangeNotifier {
   bool _hasOverlayPermission = false;
   bool _isLoading = false;
 
+  // Saved app limits
+  List<AppLimit> _savedLimits = [];
+  static const String _savedLimitsKey = 'saved_app_limits';
+
   // Getters
   AppCounter get instagramCounter => _instagramCounter;
   AppCounter get youtubeCounter => _youtubeCounter;
@@ -42,6 +46,7 @@ class AppStateProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get hasAllPermissions =>
       _isAccessibilityEnabled && _hasOverlayPermission;
+  List<AppLimit> get savedLimits => _savedLimits;
 
   /// Initialize the provider
   Future<void> initialize() async {
@@ -62,9 +67,13 @@ class AppStateProvider extends ChangeNotifier {
 
     // Load data from storage
     await _loadData();
+    await _loadSavedLimits();
 
     // Check permissions
     await checkPermissions();
+
+    // Check if any locked apps should be unlocked
+    await checkAndUnlockApps();
 
     _isLoading = false;
     notifyListeners();
@@ -151,6 +160,10 @@ class AppStateProvider extends ChangeNotifier {
   /// Refresh counters from storage (call when app resumes)
   Future<void> refreshCounters() async {
     try {
+      // Reload SharedPreferences from disk first to pick up native-side changes
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      
       // Reload counters from SharedPreferences
       final instagramCount = await _storageService.getCounter('instagram');
       final youtubeCount = await _storageService.getCounter('youtube');
@@ -168,6 +181,11 @@ class AppStateProvider extends ChangeNotifier {
       debugPrint(
         'Counters refreshed: Instagram=$instagramCount, YouTube=$youtubeCount',
       );
+
+      // Check if any locked apps should be unlocked
+      await _loadSavedLimits();
+      await checkAndUnlockApps();
+
       notifyListeners();
     } catch (e) {
       debugPrint('Error refreshing counters: $e');
@@ -329,28 +347,6 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Handle ad limit extension
-  Future<void> handleAdLimitExtension() async {
-    try {
-      final adService = RewardedAdService();
-      await adService.markAdUnlockUsed();
-      await adService.setAdExtraReels(5); // Grant 5 extra reels
-
-      // Refresh to update UI and native status
-      await _loadData();
-
-      // Notify native side to re-check lock status immediately
-      // (Though setting the pref should be enough if native checks often,
-      // but strictly native checks on scroll or on reset.
-      // We might want to send a signal, but native service reads prefs on next scroll anyway.
-      // To be safe, we can reset counter? No, we extended limit.)
-
-      notifyListeners();
-    } catch (e) {
-      debugPrint('Error handling ad limit extension: $e');
-    }
-  }
-
   /// Check if onboarding has been completed
   Future<bool> isOnboardingComplete() async {
     try {
@@ -375,6 +371,213 @@ class AppStateProvider extends ChangeNotifier {
   /// Refresh data from native side
   Future<void> refresh() async {
     await _loadData();
+    await _loadSavedLimits();
     await checkPermissions();
+  }
+
+  /// Refresh limits from storage (call periodically to update UI with scroll counts)
+  Future<void> refreshLimitsFromStorage() async {
+    try {
+      // Check if any locked apps should be unlocked (lock time expired)
+      await checkAndUnlockApps();
+      
+      // IMPORTANT: Reload SharedPreferences from disk to pick up native-side changes
+      // Flutter caches SharedPreferences in memory, so without reload() we won't
+      // see values written by the accessibility service on the native side
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      
+      final json = prefs.getString(_savedLimitsKey);
+      if (json != null && json.isNotEmpty) {
+        final newLimits = AppLimit.decodeList(json);
+        // Only notify if data actually changed to avoid unnecessary rebuilds
+        if (_hasLimitsChanged(newLimits, _savedLimits)) {
+          _savedLimits = newLimits;
+          notifyListeners();
+        }
+      }
+    } catch (e) {
+      debugPrint('Error refreshing limits from storage: $e');
+    }
+  }
+
+  /// Check if limits have changed (comparing scroll usage)
+  bool _hasLimitsChanged(List<AppLimit> newLimits, List<AppLimit> oldLimits) {
+    if (newLimits.length != oldLimits.length) return true;
+    
+    for (int i = 0; i < newLimits.length; i++) {
+      if (newLimits[i].currentScrollUsed != oldLimits[i].currentScrollUsed ||
+          newLimits[i].currentTimeUsedMinutes != oldLimits[i].currentTimeUsedMinutes ||
+          newLimits[i].isLocked != oldLimits[i].isLocked) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Load saved app limits from SharedPreferences
+  Future<void> _loadSavedLimits() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final json = prefs.getString(_savedLimitsKey);
+      debugPrint('Loading saved limits from SharedPreferences...');
+      debugPrint('Raw JSON: $json');
+      if (json != null && json.isNotEmpty) {
+        _savedLimits = AppLimit.decodeList(json);
+        debugPrint('Loaded ${_savedLimits.length} limits');
+        for (final limit in _savedLimits) {
+          debugPrint('  - Limit for ${limit.appNames}: scroll=${limit.scrollLimit}, time=${limit.totalTimeLimitMinutes}min, hasScrollable=${limit.hasScrollableApp}');
+        }
+      } else {
+        debugPrint('No saved limits found');
+        _savedLimits = [];
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Error loading saved limits: $e');
+      _savedLimits = [];
+    }
+  }
+
+  /// Check if an app package is already in any saved limit
+  bool isAppAlreadyLimited(String packageName) {
+    return _savedLimits.any(
+      (limit) => limit.apps.any((app) => app['packageName'] == packageName),
+    );
+  }
+
+  /// Get all package names that already have limits set
+  Set<String> get limitedPackageNames {
+    final packages = <String>{};
+    for (final limit in _savedLimits) {
+      for (final app in limit.apps) {
+        final pkg = app['packageName'];
+        if (pkg != null) packages.add(pkg);
+      }
+    }
+    return packages;
+  }
+
+  /// Save a new app limit (returns false if app already has a limit)
+  Future<bool> addAppLimit(AppLimit limit) async {
+    try {
+      // Check for duplicate apps
+      for (final app in limit.apps) {
+        final packageName = app['packageName'] ?? '';
+        if (isAppAlreadyLimited(packageName)) {
+          return false; // App already has a limit set
+        }
+      }
+      _savedLimits.add(limit);
+      await _persistSavedLimits();
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('Error adding app limit: $e');
+      return false;
+    }
+  }
+
+  /// Update usage for an app limit
+  Future<void> updateLimitUsage(
+    String limitId, {
+    int? scrollUsed,
+    int? timeUsedMinutes,
+  }) async {
+    try {
+      final index = _savedLimits.indexWhere((l) => l.id == limitId);
+      if (index == -1) return;
+
+      final limit = _savedLimits[index];
+      final updated = limit.copyWith(
+        currentScrollUsed: scrollUsed ?? limit.currentScrollUsed,
+        currentTimeUsedMinutes: timeUsedMinutes ?? limit.currentTimeUsedMinutes,
+      );
+
+      // Check if limit is reached and lock the app
+      if (updated.isLimitReached && !updated.isLocked) {
+        final lockDuration = _parseLockDuration(updated.lockTime);
+        final lockEnd = DateTime.now().add(lockDuration);
+        _savedLimits[index] = updated.copyWith(
+          isLocked: true,
+          lockEndTime: lockEnd,
+        );
+      } else {
+        _savedLimits[index] = updated;
+      }
+
+      await _persistSavedLimits();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Error updating limit usage: $e');
+    }
+  }
+
+  /// Check and unlock apps whose lock time has expired
+  Future<void> checkAndUnlockApps() async {
+    bool changed = false;
+    for (int i = 0; i < _savedLimits.length; i++) {
+      final limit = _savedLimits[i];
+      if (limit.isLocked && limit.lockEndTime != null) {
+        if (DateTime.now().isAfter(limit.lockEndTime!)) {
+          _savedLimits[i] = limit.copyWith(
+            isLocked: false,
+            currentScrollUsed: 0,
+            currentTimeUsedMinutes: 0,
+          );
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      await _persistSavedLimits();
+      notifyListeners();
+    }
+  }
+
+  /// Parse lock duration string to Duration
+  Duration _parseLockDuration(String lockTime) {
+    switch (lockTime) {
+      case '15min':
+        return const Duration(minutes: 15);
+      case '30min':
+        return const Duration(minutes: 30);
+      case '1hour':
+        return const Duration(hours: 1);
+      case '2hours':
+        return const Duration(hours: 2);
+      case '5hours':
+        return const Duration(hours: 5);
+      default:
+        return const Duration(minutes: 30);
+    }
+  }
+
+  /// Remove a saved app limit
+  Future<void> removeAppLimit(String id) async {
+    try {
+      _savedLimits.removeWhere((l) => l.id == id);
+      await _persistSavedLimits();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Error removing app limit: $e');
+    }
+  }
+
+  /// Persist saved limits to SharedPreferences
+  Future<void> _persistSavedLimits() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = AppLimit.encodeList(_savedLimits);
+      debugPrint('Persisting ${_savedLimits.length} limits to SharedPreferences');
+      for (final limit in _savedLimits) {
+        debugPrint('  - ${limit.appNames}: scroll=${limit.scrollLimit}, time=${limit.totalTimeLimitMinutes}min');
+      }
+      debugPrint('Encoded JSON: $encoded');
+      await prefs.setString(_savedLimitsKey, encoded);
+      debugPrint('Limits saved successfully');
+    } catch (e) {
+      debugPrint('Error persisting saved limits: $e');
+    }
   }
 }

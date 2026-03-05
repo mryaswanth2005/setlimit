@@ -1,0 +1,11 @@
+
+¡
+;
+android*http://schemas.android.com/apk/res/android)accessibility-service"[
+*http://schemas.android.com/apk/res/androidcanRetrieveWindowContenttrue"(ÖáÑ2:@"g
+*http://schemas.android.com/apk/res/androidaccessibilityFeedbackTypefeedbackGeneric"(ÇáÑ2:8"ç
+*http://schemas.android.com/apk/res/androidaccessibilityFlags<flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"(ÑáÑ2:8Q"U
+*http://schemas.android.com/apk/res/androidnotificationTimeout100"(ÉáÑ2:0d"ó
+*http://schemas.android.com/apk/res/androidaccessibilityEventTypes@typeViewScrolled|typeWindowStateChanged|typeWindowContentChanged"(ÄáÑ2:8†0"£
+*http://schemas.android.com/apk/res/androiddescription)@string/accessibility_service_description"(†ÄÑ24
+2õÄ¥¯(string/accessibility_service_description0)

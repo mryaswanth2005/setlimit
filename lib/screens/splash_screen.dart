@@ -1,6 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+// Using PNG for splash logo; no SVG import needed
 import 'package:provider/provider.dart';
 import 'package:reel_tracker/providers/app_state_provider.dart';
 import 'home_screen.dart';
@@ -81,10 +82,13 @@ class _SplashScreenState extends State<SplashScreen>
     final size = MediaQuery.of(context).size;
     final shortestSide = size.shortestSide;
 
-    // Responsive sizing
-    final logoSize = shortestSide * 0.35;
-    final fontSize = shortestSide * 0.08;
-    final spacing = shortestSide * 0.05;
+    // Responsive sizing (cap logo size relative to width/height)
+    final logoSize = math.min(
+      shortestSide * 0.35,
+      math.min(size.width * 0.5, size.height * 0.35),
+    );
+    final fontSize = math.min(shortestSide * 0.08, 28.0);
+    final spacing = math.min(shortestSide * 0.05, 24.0);
 
     return Scaffold(
       backgroundColor: const Color(0xFF003366),
@@ -98,14 +102,15 @@ class _SplashScreenState extends State<SplashScreen>
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SvgPicture.asset(
-                    'assets/logo.svg',
+                  Image.asset(
+                    'assets/logo01.png',
                     width: logoSize,
                     height: logoSize,
+                    fit: BoxFit.contain,
                   ),
                   SizedBox(height: spacing),
                   Text(
-                    'Set limits',
+                    'Set Limits',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: fontSize,

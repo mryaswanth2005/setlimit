@@ -1,18 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:reel_tracker/services/rewarded_ad_service.dart';
+import 'package:reel_tracker/models/app_limit.dart';
 
 class LockScreenOverlay extends StatefulWidget {
   final String appName;
-  final VoidCallback onAdWatched;
-  final bool adUnlockAvailable;
+  final AppLimit? appLimit;
 
-  const LockScreenOverlay({
-    super.key,
-    required this.appName,
-    required this.onAdWatched,
-    required this.adUnlockAvailable,
-  });
+  const LockScreenOverlay({super.key, required this.appName, this.appLimit});
 
   @override
   State<LockScreenOverlay> createState() => _LockScreenOverlayState();
@@ -20,10 +14,8 @@ class LockScreenOverlay extends StatefulWidget {
 
 class _LockScreenOverlayState extends State<LockScreenOverlay>
     with SingleTickerProviderStateMixin {
-  final RewardedAdService _adService = RewardedAdService();
   late AnimationController _animationController;
   late Animation<double> _scaleAnimation;
-  bool _isLoadingAd = false;
 
   @override
   void initState() {
@@ -36,76 +28,63 @@ class _LockScreenOverlayState extends State<LockScreenOverlay>
     _scaleAnimation = Tween<double>(begin: 1.0, end: 1.1).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
-
-    // Preload ad
-    if (widget.adUnlockAvailable) {
-      _adService.loadRewardedAd();
-    }
   }
 
   @override
   void dispose() {
     _animationController.dispose();
-    _adService.dispose();
     super.dispose();
   }
 
-  void _watchAdToUnlock() async {
-    setState(() => _isLoadingAd = true);
-
-    if (!_adService.isAdReady()) {
-      // Try loading again
-      await _adService.loadRewardedAd();
-      await Future.delayed(const Duration(seconds: 2));
+  String _getRemainingTimeText() {
+    final lockEnd = widget.appLimit?.lockEndTime;
+    if (lockEnd == null) {
+      // Fallback to midnight
+      final now = DateTime.now();
+      final midnight = DateTime(now.year, now.month, now.day + 1);
+      final duration = midnight.difference(now);
+      final hours = duration.inHours;
+      final minutes = duration.inMinutes.remainder(60);
+      return '${hours}h ${minutes}m';
     }
 
-    if (_adService.isAdReady()) {
-      await _adService.showRewardedAd(
-        onAdWatched: () {
-          widget.onAdWatched();
-          if (mounted) {
-            Navigator.of(context).pop();
-          }
-        },
-        onAdFailed: (errorMessage) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  errorMessage,
-                  style: GoogleFonts.inter(color: Colors.white),
-                ),
-                backgroundColor: Colors.red.shade700,
-              ),
-            );
-          }
-        },
+    final now = DateTime.now();
+    final remaining = lockEnd.difference(now);
+    if (remaining.isNegative) return 'Unlocking...';
+    final hours = remaining.inHours;
+    final minutes = remaining.inMinutes.remainder(60);
+    if (hours > 0) return '${hours}h ${minutes}m';
+    return '${minutes}m';
+  }
+
+  String _getLockReasonText() {
+    final limit = widget.appLimit;
+    if (limit == null) {
+      return 'You\'ve reached your daily limit.\nTime to do something else!';
+    }
+
+    final reasons = <String>[];
+    if (limit.hasScrollableApp &&
+        limit.scrollLimit > 0 &&
+        limit.currentScrollUsed >= limit.scrollLimit) {
+      reasons.add(
+        'Scroll limit reached (${limit.currentScrollUsed}/${limit.scrollLimit})',
       );
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Ad not ready. Please try again in a moment.',
-              style: GoogleFonts.inter(color: Colors.white),
-            ),
-            backgroundColor: Colors.orange.shade700,
-          ),
-        );
-      }
     }
-
-    setState(() => _isLoadingAd = false);
+    if (limit.totalTimeLimitMinutes > 0 &&
+        limit.currentTimeUsedMinutes >= limit.totalTimeLimitMinutes) {
+      reasons.add(
+        'Time limit reached (${limit.currentTimeUsedMinutes}/${limit.totalTimeLimitMinutes} min)',
+      );
+    }
+    if (reasons.isEmpty) {
+      return 'Your usage limit has been reached.\nTake a healthy break!';
+    }
+    return '${reasons.join('\n')}\nTake a healthy break!';
   }
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final midnight = DateTime(now.year, now.month, now.day + 1);
-    final duration = midnight.difference(now);
-    final hours = duration.inHours;
-    final minutes = duration.inMinutes.remainder(60);
-
     return Scaffold(
       backgroundColor: Colors.black.withAlpha(242),
       body: SafeArea(
@@ -145,7 +124,7 @@ class _LockScreenOverlayState extends State<LockScreenOverlay>
 
                 // Title
                 Text(
-                  '🚫 Daily Reel Limit Reached',
+                  '🚫 Limit Reached',
                   textAlign: TextAlign.center,
                   style: GoogleFonts.poppins(
                     fontSize: 28,
@@ -197,7 +176,7 @@ class _LockScreenOverlayState extends State<LockScreenOverlay>
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'You\'ve reached your daily limit.\nTime to do something else!',
+                              _getLockReasonText(),
                               style: GoogleFonts.inter(
                                 fontSize: 13,
                                 color: Colors.white70,
@@ -212,105 +191,7 @@ class _LockScreenOverlayState extends State<LockScreenOverlay>
 
                 const SizedBox(height: 32),
 
-                // Ad Unlock Button (if available)
-                if (widget.adUnlockAvailable) ...[
-                  ElevatedButton(
-                    onPressed: _isLoadingAd ? null : _watchAdToUnlock,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue.shade700,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 32,
-                        vertical: 20,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      elevation: 8,
-                    ),
-                    child: _isLoadingAd
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.play_circle_filled, size: 28),
-                              const SizedBox(width: 12),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '🔓 Watch Ad to Unlock',
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Get +5 extra reels',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  Text(
-                    '⚡ Limited: Once per day',
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      color: Colors.yellow.shade400,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-
-                  const SizedBox(height: 32),
-                ] else ...[
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.orange.shade900.withAlpha(77),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: Colors.orange.shade700.withAlpha(128),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.info_outline,
-                          color: Colors.orangeAccent,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Ad unlock already used today',
-                          style: GoogleFonts.inter(
-                            fontSize: 13,
-                            color: Colors.white70,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 32),
-                ],
-
-                // Countdown to midnight
+                // Countdown to unlock
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
@@ -334,19 +215,11 @@ class _LockScreenOverlayState extends State<LockScreenOverlay>
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '${hours}h ${minutes}m',
+                        _getRemainingTimeText(),
                         style: GoogleFonts.poppins(
                           fontSize: 32,
                           fontWeight: FontWeight.bold,
                           color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Resets at 12:00 AM',
-                        style: GoogleFonts.inter(
-                          fontSize: 12,
-                          color: Colors.white60,
                         ),
                       ),
                     ],

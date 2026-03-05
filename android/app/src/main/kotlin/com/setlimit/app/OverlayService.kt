@@ -1,0 +1,700 @@
+package com.setlimit.app
+
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.graphics.Color
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.TextView
+import androidx.core.app.NotificationCompat
+
+class OverlayService : Service() {
+    
+    private val TAG = "OverlayService"
+    private var windowManager: WindowManager? = null
+    private var bubbleView: View? = null
+    private var counterBubbleView: View? = null
+    private var lockView: View? = null
+    private val CHANNEL_ID = "reel_tracker_overlay"
+    private val NOTIFICATION_ID = 1
+    private var currentAppType: String = "instagram"
+    private var counterBubbleParams: WindowManager.LayoutParams? = null
+    
+    override fun onCreate() {
+        super.onCreate()
+        Log.d(TAG, "OverlayService onCreate")
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, createNotification())
+    }
+    
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.d(TAG, "onStartCommand: action=${intent?.action}")
+        when (intent?.action) {
+            "SHOW_LOCK_SCREEN" -> {
+                val appType = intent.getStringExtra("appType") ?: "instagram"
+                showLockScreen(appType)
+            }
+            "HIDE_LOCK_SCREEN" -> {
+                hideLockScreen()
+            }
+            "SHOW_COUNTER_BUBBLE" -> {
+                val appType = intent.getStringExtra("appType") ?: "instagram"
+                Log.d(TAG, "SHOW_COUNTER_BUBBLE for $appType")
+                showCounterBubble(appType)
+            }
+            "HIDE_COUNTER_BUBBLE" -> {
+                hideCounterBubble()
+            }
+            "UPDATE_COUNTER_BUBBLE" -> {
+                val appType = intent.getStringExtra("appType") ?: currentAppType
+                val count = intent.getIntExtra("count", 0)
+                val limit = intent.getIntExtra("limit", 0)
+                updateCounterBubble(appType, count, limit)
+            }
+            else -> {
+                showBubble()
+            }
+        }
+        return START_STICKY
+    }
+    
+    private fun showBubble() {
+        if (bubbleView != null) return // Already showing
+        
+        // Create bubble view
+        bubbleView = createBubbleView()
+        
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_PHONE
+            },
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = 100
+        params.y = 100
+        
+        windowManager?.addView(bubbleView, params)
+        
+        // Make bubble draggable
+        makeDraggable(bubbleView!!, params)
+        
+        // Start updating counter
+        updateBubbleCounter()
+    }
+    
+    private fun makeDraggable(view: View, params: WindowManager.LayoutParams) {
+        var initialX = 0
+        var initialY = 0
+        var initialTouchX = 0f
+        var initialTouchY = 0f
+        
+        view.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = initialX + (event.rawX - initialTouchX).toInt()
+                    params.y = initialY + (event.rawY - initialTouchY).toInt()
+                    windowManager?.updateViewLayout(view, params)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+    
+    private fun showCounterBubble(appType: String) {
+        Log.d(TAG, "showCounterBubble called for $appType")
+        currentAppType = appType
+        
+        if (counterBubbleView != null) {
+            Log.d(TAG, "Counter bubble already exists, updating")
+            // Just update the existing bubble
+            updateCounterBubbleFromPrefs(appType)
+            return
+        }
+        
+        try {
+            // Create counter bubble view
+            val textView = TextView(this)
+            textView.text = "0/0"
+            textView.textSize = 16f
+            textView.setTextColor(Color.WHITE)
+            textView.gravity = Gravity.CENTER
+            textView.setPadding(32, 20, 32, 20)
+            
+            // Create rounded background
+            val drawable = android.graphics.drawable.GradientDrawable()
+            drawable.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            drawable.cornerRadius = 50f
+            
+            // Set background color based on app
+            if (appType == "instagram") {
+                drawable.setColor(Color.parseColor("#E1306C")) // Instagram pink
+            } else {
+                drawable.setColor(Color.parseColor("#FF0000")) // YouTube red
+            }
+            
+            // Add border for visibility
+            drawable.setStroke(3, Color.WHITE)
+            textView.background = drawable
+            
+            counterBubbleView = textView
+            
+            counterBubbleParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    WindowManager.LayoutParams.TYPE_PHONE
+                },
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+            )
+            
+            counterBubbleParams?.gravity = Gravity.TOP or Gravity.END
+            counterBubbleParams?.x = 20
+            counterBubbleParams?.y = 150
+            
+            Log.d(TAG, "Adding counter bubble view to window manager")
+            windowManager?.addView(counterBubbleView, counterBubbleParams)
+            Log.d(TAG, "Counter bubble view added successfully")
+            
+            // Make it draggable
+            makeDraggable(counterBubbleView!!, counterBubbleParams!!)
+            
+            // Initial update from SharedPreferences
+            updateCounterBubbleFromPrefs(appType)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error showing counter bubble: ${e.message}", e)
+        }
+    }
+    
+    private fun updateCounterBubbleFromPrefs(appType: String) {
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val countKey = if (appType == "instagram") "flutter.INSTAGRAM_COUNT" else "flutter.YOUTUBE_COUNT"
+        val limitKey = if (appType == "instagram") "flutter.INSTAGRAM_LIMIT" else "flutter.YOUTUBE_LIMIT"
+        
+        val count = prefs.getLong(countKey, 0L).toInt()
+        val limit = prefs.getLong(limitKey, 0L).toInt()
+        
+        updateCounterBubble(appType, count, limit)
+    }
+    
+    private fun updateCounterBubble(appType: String, count: Int, limit: Int) {
+        val view = counterBubbleView
+        if (view is TextView) {
+            val emoji = if (appType == "instagram") "📸" else "🎬"
+            view.text = "$emoji $count/$limit"
+            
+            // Create rounded background with appropriate color
+            val drawable = android.graphics.drawable.GradientDrawable()
+            drawable.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            drawable.cornerRadius = 50f
+            drawable.setStroke(3, Color.WHITE)
+            
+            // Change background color based on progress
+            val percentage = if (limit > 0) count.toFloat() / limit else 0f
+            val bgColor = when {
+                percentage >= 1.0f -> Color.parseColor("#D32F2F") // Red - at limit
+                percentage >= 0.8f -> Color.parseColor("#FF9800") // Orange - near limit
+                percentage >= 0.6f -> Color.parseColor("#FFC107") // Yellow - getting there
+                else -> {
+                    // Default app color
+                    if (appType == "instagram") {
+                        Color.parseColor("#E1306C") // Instagram pink
+                    } else {
+                        Color.parseColor("#FF0000") // YouTube red
+                    }
+                }
+            }
+            drawable.setColor(bgColor)
+            view.background = drawable
+        }
+    }
+    
+    private fun hideCounterBubble() {
+        counterBubbleView?.let {
+            try {
+                windowManager?.removeView(it)
+            } catch (e: Exception) {
+                // View may already be removed
+            }
+            counterBubbleView = null
+            counterBubbleParams = null
+        }
+    }
+    
+    private fun showLockScreen(appType: String) {
+        // Never show lock screen for our own app
+        if (appType == "com.setlimit.app") return
+        
+        if (lockView != null) return // Already showing
+        
+        lockView = createLockView(appType)
+        
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_PHONE
+            },
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        
+        params.gravity = Gravity.CENTER
+        
+        windowManager?.addView(lockView, params)
+    }
+    
+    private fun createBubbleView(): View {
+        val view = View(this)
+        view.layoutParams = WindowManager.LayoutParams(
+            150,
+            150
+        )
+        
+        // Create a simple colored circle with text
+        // In a real app, you would use a proper layout XML
+        val textView = TextView(this)
+        textView.text = "0"
+        textView.textSize = 20f
+        textView.setTextColor(Color.WHITE)
+        textView.setBackgroundColor(Color.parseColor("#9C27B0"))
+        textView.gravity = Gravity.CENTER
+        textView.setPadding(20, 20, 20, 20)
+        textView.layoutParams = WindowManager.LayoutParams(
+            150,
+            150
+        )
+        
+        return textView
+    }
+    
+    private fun updateBubbleCounter() {
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val instagramCount = prefs.getLong("flutter.INSTAGRAM_COUNT", 0L).toInt()
+        val youtubeCount = prefs.getLong("flutter.YOUTUBE_COUNT", 0L).toInt()
+        val total = instagramCount + youtubeCount
+        
+        // Update text safely
+        val view = bubbleView
+        if (view is TextView) {
+            view.text = total.toString()
+            
+            // Change color based on limit (simple heuristic for now)
+            // Ideally we get limits too, but let's keep it simple
+            if (total > 100) {
+                 view.setBackgroundColor(Color.RED)
+            } else if (total > 80) {
+                 view.setBackgroundColor(Color.parseColor("#FF9800")) // Orange
+            } else {
+                 view.setBackgroundColor(Color.parseColor("#9C27B0")) // Purple
+            }
+        }
+        
+        // Update periodically
+        bubbleView?.postDelayed({
+            if (bubbleView != null) {
+                updateBubbleCounter()
+            }
+        }, 1000)
+    }
+    
+    private fun createLockView(appType: String): View {
+        // Determine app name and lock info from saved limits
+        var appName = when (appType) {
+            "instagram", "com.instagram.android" -> "Instagram"
+            "youtube", "com.google.android.youtube" -> "YouTube"
+            else -> appType
+        }
+        var lockRemainingText = ""
+        var scrollInfo = ""
+        var timeInfo = ""
+        
+        try {
+            val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val jsonStr = prefs.getString("flutter.saved_app_limits", "[]") ?: "[]"
+            val array = org.json.JSONArray(jsonStr)
+            for (i in 0 until array.length()) {
+                val limitObj = array.getJSONObject(i)
+                val apps = limitObj.getJSONArray("apps")
+                var match = false
+                for (j in 0 until apps.length()) {
+                    val app = apps.getJSONObject(j)
+                    val pkg = app.optString("packageName", "")
+                    if (pkg == appType || pkg == "com.instagram.android" && appType == "instagram" || pkg == "com.google.android.youtube" && appType == "youtube") {
+                        match = true
+                        if (appName == appType) {
+                            appName = app.optString("name", appType)
+                        }
+                        break
+                    }
+                }
+                if (match) {
+                    // Lock remaining time
+                    val lockEndStr = limitObj.optString("lockEndTime", "")
+                    if (lockEndStr.isNotEmpty()) {
+                        try {
+                            val format = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+                            val cleanStr = if (lockEndStr.contains(".")) lockEndStr.substringBefore(".") else lockEndStr
+                            val lockEnd = format.parse(cleanStr)
+                            if (lockEnd != null) {
+                                val remainMs = lockEnd.time - System.currentTimeMillis()
+                                if (remainMs > 0) {
+                                    val totalMins = (remainMs / 60000).toInt()
+                                    val hours = totalMins / 60
+                                    val mins = totalMins % 60
+                                    lockRemainingText = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+                                } else {
+                                    lockRemainingText = "Unlocking soon..."
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    // Scroll info
+                    val hasScrollable = limitObj.optBoolean("hasScrollableApp", false)
+                    val scrollLimit = limitObj.optInt("scrollLimit", 0)
+                    val curScroll = limitObj.optInt("currentScrollUsed", 0)
+                    if (hasScrollable && scrollLimit > 0) {
+                        scrollInfo = "$curScroll / $scrollLimit scrolls used"
+                    }
+                    // Time info
+                    val hoursLimit = limitObj.optInt("timeLimitHours", 0)
+                    val minsLimit = limitObj.optInt("timeLimitMinutes", 0)
+                    val totalTimeLimit = (hoursLimit * 60) + minsLimit
+                    val curTime = limitObj.optInt("currentTimeUsedMinutes", 0)
+                    if (totalTimeLimit > 0) {
+                        timeInfo = "$curTime / $totalTimeLimit min used"
+                    }
+                    break
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Build a proper layout
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        // Root container
+        val root = android.widget.LinearLayout(this)
+        root.orientation = android.widget.LinearLayout.VERTICAL
+        root.gravity = Gravity.CENTER
+        root.setBackgroundColor(Color.parseColor("#F0000000"))
+        root.setPadding(dp(32), dp(48), dp(32), dp(48))
+
+        // Lock icon circle
+        val iconContainer = android.widget.FrameLayout(this)
+        val iconSize = dp(120)
+        val iconParams = android.widget.LinearLayout.LayoutParams(iconSize, iconSize)
+        iconParams.gravity = Gravity.CENTER
+        iconContainer.layoutParams = iconParams
+
+        val iconBg = android.graphics.drawable.GradientDrawable()
+        iconBg.shape = android.graphics.drawable.GradientDrawable.OVAL
+        iconBg.setColor(Color.parseColor("#D32F2F"))
+        iconContainer.background = iconBg
+
+        val lockIcon = TextView(this)
+        lockIcon.text = "\uD83D\uDD12"
+        lockIcon.textSize = 48f
+        lockIcon.gravity = Gravity.CENTER
+        val lockIconParams = android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        lockIcon.layoutParams = lockIconParams
+        iconContainer.addView(lockIcon)
+        root.addView(iconContainer)
+
+        // Spacer
+        root.addView(View(this).also {
+            it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(28)
+            )
+        })
+
+        // Title
+        val title = TextView(this)
+        title.text = "Limit Reached"
+        title.textSize = 28f
+        title.setTextColor(Color.WHITE)
+        title.gravity = Gravity.CENTER
+        title.setTypeface(null, android.graphics.Typeface.BOLD)
+        root.addView(title)
+
+        // Spacer
+        root.addView(View(this).also {
+            it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(8)
+            )
+        })
+
+        // App name
+        val appNameView = TextView(this)
+        appNameView.text = appName
+        appNameView.textSize = 18f
+        appNameView.setTextColor(Color.parseColor("#EF9A9A"))
+        appNameView.gravity = Gravity.CENTER
+        appNameView.setTypeface(null, android.graphics.Typeface.BOLD)
+        root.addView(appNameView)
+
+        // Spacer
+        root.addView(View(this).also {
+            it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(24)
+            )
+        })
+
+        // Info card container
+        val cardContainer = android.widget.LinearLayout(this)
+        cardContainer.orientation = android.widget.LinearLayout.VERTICAL
+        cardContainer.setPadding(dp(20), dp(16), dp(20), dp(16))
+        val cardBg = android.graphics.drawable.GradientDrawable()
+        cardBg.setColor(Color.parseColor("#1AFFFFFF"))
+        cardBg.cornerRadius = dp(16).toFloat()
+        cardContainer.background = cardBg
+        val cardParams = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        cardParams.setMargins(dp(8), 0, dp(8), 0)
+        cardContainer.layoutParams = cardParams
+
+        // Usage details
+        if (scrollInfo.isNotEmpty()) {
+            val scrollRow = createInfoRow("\uD83D\uDCDC", "Scrolls", scrollInfo, density)
+            cardContainer.addView(scrollRow)
+        }
+        if (timeInfo.isNotEmpty()) {
+            if (scrollInfo.isNotEmpty()) {
+                // Divider
+                val divider = View(this)
+                divider.setBackgroundColor(Color.parseColor("#33FFFFFF"))
+                divider.layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+                ).also { it.setMargins(0, dp(10), 0, dp(10)) }
+                cardContainer.addView(divider)
+            }
+            val timeRow = createInfoRow("\u23F1", "Time", timeInfo, density)
+            cardContainer.addView(timeRow)
+        }
+
+        if (scrollInfo.isNotEmpty() || timeInfo.isNotEmpty()) {
+            root.addView(cardContainer)
+
+            // Spacer
+            root.addView(View(this).also {
+                it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(20)
+                )
+            })
+        }
+
+        // Countdown card
+        if (lockRemainingText.isNotEmpty()) {
+            val countdownCard = android.widget.LinearLayout(this)
+            countdownCard.orientation = android.widget.LinearLayout.VERTICAL
+            countdownCard.gravity = Gravity.CENTER
+            countdownCard.setPadding(dp(20), dp(16), dp(20), dp(16))
+            val countdownBg = android.graphics.drawable.GradientDrawable()
+            countdownBg.setColor(Color.parseColor("#0DFFFFFF"))
+            countdownBg.cornerRadius = dp(16).toFloat()
+            countdownCard.background = countdownBg
+            val countdownParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            countdownParams.setMargins(dp(8), 0, dp(8), 0)
+            countdownCard.layoutParams = countdownParams
+
+            val unlockLabel = TextView(this)
+            unlockLabel.text = "Unlocks In"
+            unlockLabel.textSize = 14f
+            unlockLabel.setTextColor(Color.parseColor("#99FFFFFF"))
+            unlockLabel.gravity = Gravity.CENTER
+            countdownCard.addView(unlockLabel)
+
+            // Spacer
+            countdownCard.addView(View(this).also {
+                it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(6)
+                )
+            })
+
+            val countdownText = TextView(this)
+            countdownText.text = lockRemainingText
+            countdownText.textSize = 32f
+            countdownText.setTextColor(Color.WHITE)
+            countdownText.gravity = Gravity.CENTER
+            countdownText.setTypeface(null, android.graphics.Typeface.BOLD)
+            countdownCard.addView(countdownText)
+
+            root.addView(countdownCard)
+
+            // Spacer
+            root.addView(View(this).also {
+                it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(24)
+                )
+            })
+        }
+
+        // "Take a break" message
+        val breakMsg = TextView(this)
+        breakMsg.text = "\uD83C\uDF31 Take a break, do something else!"
+        breakMsg.textSize = 15f
+        breakMsg.setTextColor(Color.parseColor("#A5D6A7"))
+        breakMsg.gravity = Gravity.CENTER
+        root.addView(breakMsg)
+
+        // Spacer
+        root.addView(View(this).also {
+            it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(32)
+            )
+        })
+
+        // "Go to SetLimit" button
+        val button = TextView(this)
+        button.text = "Go to SetLimit"
+        button.textSize = 16f
+        button.setTextColor(Color.WHITE)
+        button.gravity = Gravity.CENTER
+        button.setTypeface(null, android.graphics.Typeface.BOLD)
+        button.setPadding(dp(32), dp(14), dp(32), dp(14))
+        val btnBg = android.graphics.drawable.GradientDrawable()
+        btnBg.setColor(Color.parseColor("#3B4CC9"))
+        btnBg.cornerRadius = dp(12).toFloat()
+        button.background = btnBg
+        val btnParams = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        btnParams.gravity = Gravity.CENTER
+        button.layoutParams = btnParams
+        button.isClickable = true
+        button.isFocusable = true
+        button.setOnClickListener {
+            val intent = packageManager.getLaunchIntentForPackage("com.setlimit.app")
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                startActivity(intent)
+                hideLockScreen()
+            }
+        }
+        root.addView(button)
+
+        // Make the root clickable but don't navigate (prevents passing taps through)
+        root.isClickable = true
+        root.isFocusable = true
+
+        return root
+    }
+
+    private fun createInfoRow(emoji: String, label: String, value: String, density: Float): View {
+        fun dp(v: Int): Int = (v * density).toInt()
+        val row = android.widget.LinearLayout(this)
+        row.orientation = android.widget.LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, dp(4), 0, dp(4))
+
+        val emojiView = TextView(this)
+        emojiView.text = emoji
+        emojiView.textSize = 20f
+        emojiView.setPadding(0, 0, dp(12), 0)
+        row.addView(emojiView)
+
+        val labelView = TextView(this)
+        labelView.text = label
+        labelView.textSize = 14f
+        labelView.setTextColor(Color.parseColor("#B0FFFFFF"))
+        labelView.setTypeface(null, android.graphics.Typeface.BOLD)
+        val labelParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        labelView.layoutParams = labelParams
+        row.addView(labelView)
+
+        val valueView = TextView(this)
+        valueView.text = value
+        valueView.textSize = 14f
+        valueView.setTextColor(Color.WHITE)
+        row.addView(valueView)
+
+        return row
+    }
+    
+    private fun hideLockScreen() {
+        lockView?.let {
+            windowManager?.removeView(it)
+            lockView = null
+        }
+    }
+    
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Reel Tracker Overlay",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Shows floating bubble and lock screens"
+            }
+            
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+    
+    private fun createNotification(): Notification {
+        val intent = Intent(this, MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Reel Tracker Active")
+            .setContentText("Tracking your reel usage")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+    
+    override fun onDestroy() {
+        super.onDestroy()
+        bubbleView?.let { windowManager?.removeView(it) }
+        counterBubbleView?.let { windowManager?.removeView(it) }
+        lockView?.let { windowManager?.removeView(it) }
+    }
+    
+    override fun onBind(intent: Intent?): IBinder? = null
+}

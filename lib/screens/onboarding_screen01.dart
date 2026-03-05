@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:provider/provider.dart';
-import 'package:reel_tracker/providers/app_state_provider.dart';
-import 'package:reel_tracker/screens/home_screen.dart';
+import 'package:reel_tracker/screens/permissionpage.dart';
 import 'onboarding_screen02.dart';
 
 class OnboardingScreen extends StatelessWidget {
@@ -83,7 +81,7 @@ class OnboardingScreen extends StatelessWidget {
                           SizedBox(height: size.height * 0.025),
                           // Title
                           Text(
-                            "Set limits",
+                            "Set Your Limits",
                             style: GoogleFonts.roboto(
                               color: const Color(0xff2D0C57),
                               fontSize: titleFontSize,
@@ -97,7 +95,7 @@ class OnboardingScreen extends StatelessWidget {
                               horizontal: horizontalPadding,
                             ),
                             child: Text(
-                              "Choose how many reels or shorts you want to watch per day.",
+                              "Take control of your scrolling by setting daily time and scroll limits for your favorite apps.",
                               style: GoogleFonts.roboto(
                                 color: const Color(0xff9586A8),
                                 fontSize: descFontSize,
@@ -130,15 +128,12 @@ class OnboardingScreen extends StatelessWidget {
                               children: [
                                 TextButton(
                                   onPressed: () async {
-                                    await context
-                                        .read<AppStateProvider>()
-                                        .markOnboardingComplete();
                                     if (context.mounted) {
                                       Navigator.pushReplacement(
                                         context,
                                         MaterialPageRoute(
                                           builder: (context) =>
-                                              const HomeScreen(),
+                                              const Permissionpage(),
                                         ),
                                       );
                                     }

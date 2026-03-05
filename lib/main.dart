@@ -5,12 +5,10 @@ import 'package:reel_tracker/providers/app_state_provider.dart';
 import 'package:reel_tracker/screens/home_screen.dart';
 import 'package:reel_tracker/screens/splash_screen.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:reel_tracker/screens/lock_screen_wrapper.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  MobileAds.instance.initialize();
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -31,7 +29,7 @@ class MyApp extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (_) => AppStateProvider(),
       child: MaterialApp(
-        title: 'Set limits',
+        title: 'Set Limits',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,

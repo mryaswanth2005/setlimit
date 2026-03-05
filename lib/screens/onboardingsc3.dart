@@ -96,7 +96,7 @@ class OnboardingScreen3 extends StatelessWidget {
                               horizontal: horizontalPadding * 0.5,
                             ),
                             child: Text(
-                              "When the limit ends, the app locks until midnight or unlock once by watching an ad",
+                              "Build healthier digital habits without completely disconnecting.",
                               style: GoogleFonts.roboto(
                                 color: const Color(0xff9586A8),
                                 fontSize: descFontSize,

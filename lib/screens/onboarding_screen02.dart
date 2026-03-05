@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:provider/provider.dart';
-import 'package:reel_tracker/providers/app_state_provider.dart';
-import 'package:reel_tracker/screens/home_screen.dart';
+import 'package:reel_tracker/screens/permissionpage.dart';
 import 'package:reel_tracker/screens/onboardingsc3.dart';
 
 class OnboardingScreen02 extends StatelessWidget {
@@ -97,7 +95,7 @@ class OnboardingScreen02 extends StatelessWidget {
                               horizontal: horizontalPadding,
                             ),
                             child: Text(
-                              "Set daily limits for Instagram Reels and YouTube Shorts.",
+                              "Track your usage in real time and see how much time you`re saving.",
                               style: GoogleFonts.roboto(
                                 color: const Color(0xff9586A8),
                                 fontSize: descFontSize,
@@ -130,15 +128,12 @@ class OnboardingScreen02 extends StatelessWidget {
                               children: [
                                 TextButton(
                                   onPressed: () async {
-                                    await context
-                                        .read<AppStateProvider>()
-                                        .markOnboardingComplete();
                                     if (context.mounted) {
                                       Navigator.pushReplacement(
                                         context,
                                         MaterialPageRoute(
                                           builder: (context) =>
-                                              const HomeScreen(),
+                                              const Permissionpage(),
                                         ),
                                       );
                                     }

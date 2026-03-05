@@ -3,9 +3,7 @@ import 'package:flutter/services.dart';
 
 /// Service for handling communication between Flutter and native Android
 class MethodChannelService {
-  static const MethodChannel _platform = MethodChannel(
-    'com.example.reel_tracker/main',
-  );
+  static const MethodChannel _platform = MethodChannel('com.setlimit.app/main');
 
   /// Callback for counter updates from native side
   static Function(String appType, int count)? onCounterUpdated;
@@ -159,6 +157,58 @@ class MethodChannelService {
       await _platform.invokeMethod('openOverlaySettings');
     } on PlatformException catch (e) {
       debugPrint('Error opening overlay settings: ${e.message}');
+    }
+  }
+
+  /// Get list of installed apps on device
+  Future<List<Map<String, dynamic>>> getInstalledApps() async {
+    try {
+      debugPrint('Calling getInstalledApps on native...');
+      final dynamic result = await _platform.invokeMethod('getInstalledApps');
+      debugPrint('Native returned: ${result.runtimeType}');
+
+      if (result == null) {
+        debugPrint('Native returned null');
+        return [];
+      }
+
+      final List<dynamic> apps = result as List<dynamic>;
+      debugPrint('Native returned ${apps.length} apps');
+
+      final List<Map<String, dynamic>> appList = [];
+      for (final app in apps) {
+        try {
+          final mapped = Map<String, dynamic>.from(app as Map);
+          // Icon comes as Uint8List from method channel (Kotlin ByteArray -> Uint8List)
+          // Just pass it through as-is, _buildAppIcon handles all types
+          appList.add(mapped);
+        } catch (e) {
+          debugPrint('Error processing app entry: $e');
+          // Skip this app but continue with others
+        }
+      }
+
+      debugPrint('Processed ${appList.length} apps successfully');
+      return appList;
+    } on PlatformException catch (e) {
+      debugPrint('PlatformException getting installed apps: ${e.message}');
+      return [];
+    } catch (e) {
+      debugPrint('Error getting installed apps: $e');
+      return [];
+    }
+  }
+
+  /// Get app icon bytes for a specific package
+  Future<dynamic> getAppIcon(String packageName) async {
+    try {
+      final result = await _platform.invokeMethod('getAppIcon', {
+        'packageName': packageName,
+      });
+      return result;
+    } catch (e) {
+      debugPrint('Error getting icon for $packageName: $e');
+      return null;
     }
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:reel_tracker/models/app_limit.dart';
 import 'package:reel_tracker/providers/app_state_provider.dart';
 import 'package:reel_tracker/screens/lock_screen_overlay.dart';
 
@@ -10,24 +11,31 @@ class LockScreenWrapper extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<AppStateProvider>(
       builder: (context, provider, child) {
-        // Determine which app is locked (or just show generic)
+        // Determine which app is locked and find its limit
         String appName = "App";
-        if (provider.instagramCounter.isLocked) {
-          appName = "Instagram";
-        } else if (provider.youtubeCounter.isLocked) {
-          appName = "YouTube";
+        AppLimit? matchedLimit;
+
+        // Check saved limits for locked apps
+        for (final limit in provider.savedLimits) {
+          if (limit.isLocked) {
+            appName = limit.appNames;
+            matchedLimit = limit;
+            break;
+          }
         }
 
-        // Check if ad unlock is available (logic handled in provider/service usually)
-        // For now, always true as per requirements "Once per day" is checked inside AdService/Overlay logic
-        
+        // Fallback to legacy counters
+        if (matchedLimit == null) {
+          if (provider.instagramCounter.isLocked) {
+            appName = "Instagram";
+          } else if (provider.youtubeCounter.isLocked) {
+            appName = "YouTube";
+          }
+        }
+
         return LockScreenOverlay(
           appName: appName,
-          adUnlockAvailable: true, 
-          onAdWatched: () {
-             provider.handleAdLimitExtension();
-             Navigator.of(context).pop(); 
-          },
+          appLimit: matchedLimit,
         );
       },
     );
