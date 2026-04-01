@@ -3,6 +3,7 @@ package com.setlimit.app
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.PixelFormat
 import android.graphics.Color
 import android.os.Build
@@ -18,6 +19,13 @@ import androidx.core.app.NotificationCompat
 
 class OverlayService : Service() {
     
+    private fun getFlutterPrefs(): SharedPreferences {
+        return getSharedPreferences(
+            "FlutterSharedPreferences",
+            Context.MODE_MULTI_PROCESS
+        )
+    }
+
     private val TAG = "OverlayService"
     private var windowManager: WindowManager? = null
     private var bubbleView: View? = null
@@ -27,6 +35,17 @@ class OverlayService : Service() {
     private val NOTIFICATION_ID = 1
     private var currentAppType: String = "instagram"
     private var counterBubbleParams: WindowManager.LayoutParams? = null
+    
+    // Countdown Ticker variables
+    private var countdownTextView: TextView? = null
+    private var lockEndDate: java.util.Date? = null
+    private val countdownHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val countdownRunnable = object : Runnable {
+        override fun run() {
+            updateCountdownText()
+            countdownHandler.postDelayed(this, 1000)
+        }
+    }
     
     override fun onCreate() {
         super.onCreate()
@@ -251,7 +270,10 @@ class OverlayService : Service() {
         // Never show lock screen for our own app
         if (appType == "com.setlimit.app") return
         
-        if (lockView != null) return // Already showing
+        if (lockView != null) {
+            Log.d(TAG, "Lock screen already showing, skipping recreation")
+            return
+        }
         
         lockView = createLockView(appType)
         
@@ -263,8 +285,8 @@ class OverlayService : Service() {
             } else {
                 WindowManager.LayoutParams.TYPE_PHONE
             },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            // Ensure this lock overlay intercepts touch events and prevents underlying app interaction.
+            WindowManager.LayoutParams.FLAG_FULLSCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
@@ -272,6 +294,9 @@ class OverlayService : Service() {
         params.gravity = Gravity.CENTER
         
         windowManager?.addView(lockView, params)
+        
+        // Start countdown ticker
+        countdownHandler.post(countdownRunnable)
     }
     
     private fun createBubbleView(): View {
@@ -299,7 +324,7 @@ class OverlayService : Service() {
     }
     
     private fun updateBubbleCounter() {
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = getFlutterPrefs()
         val instagramCount = prefs.getLong("flutter.INSTAGRAM_COUNT", 0L).toInt()
         val youtubeCount = prefs.getLong("flutter.YOUTUBE_COUNT", 0L).toInt()
         val total = instagramCount + youtubeCount
@@ -340,7 +365,7 @@ class OverlayService : Service() {
         var timeInfo = ""
         
         try {
-            val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prefs = getFlutterPrefs()
             val jsonStr = prefs.getString("flutter.saved_app_limits", "[]") ?: "[]"
             val array = org.json.JSONArray(jsonStr)
             for (i in 0 until array.length()) {
@@ -364,15 +389,19 @@ class OverlayService : Service() {
                     if (lockEndStr.isNotEmpty()) {
                         try {
                             val format = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+                            format.timeZone = java.util.TimeZone.getTimeZone("UTC") // FIX: Set UTC
                             val cleanStr = if (lockEndStr.contains(".")) lockEndStr.substringBefore(".") else lockEndStr
-                            val lockEnd = format.parse(cleanStr)
+                            val finalStr = if (cleanStr.endsWith("Z")) cleanStr.substringBefore("Z") else cleanStr
+                            val lockEnd = format.parse(finalStr)
                             if (lockEnd != null) {
+                                lockEndDate = lockEnd // Store ref
                                 val remainMs = lockEnd.time - System.currentTimeMillis()
                                 if (remainMs > 0) {
-                                    val totalMins = (remainMs / 60000).toInt()
-                                    val hours = totalMins / 60
-                                    val mins = totalMins % 60
-                                    lockRemainingText = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+                                    val totalSecs = (remainMs / 1000).toInt()
+                                    val hours = totalSecs / 3600
+                                    val mins = (totalSecs % 3600) / 60
+                                    val secs = totalSecs % 60
+                                    lockRemainingText = if (hours > 0) "${hours}h ${mins}m ${secs}s" else "${mins}m ${secs}s"
                                 } else {
                                     lockRemainingText = "Unlocking soon..."
                                 }
@@ -556,6 +585,8 @@ class OverlayService : Service() {
             countdownText.gravity = Gravity.CENTER
             countdownText.setTypeface(null, android.graphics.Typeface.BOLD)
             countdownCard.addView(countdownText)
+            
+            countdownTextView = countdownText // Store ref
 
             root.addView(countdownCard)
 
@@ -613,8 +644,8 @@ class OverlayService : Service() {
         root.addView(button)
 
         // Make the root clickable but don't navigate (prevents passing taps through)
-        root.isClickable = true
-        root.isFocusable = true
+        root.isClickable = false
+        root.isFocusable = false
 
         return root
     }
@@ -652,8 +683,33 @@ class OverlayService : Service() {
     
     private fun hideLockScreen() {
         lockView?.let {
-            windowManager?.removeView(it)
+            try {
+                windowManager?.removeView(it)
+            } catch (_: Exception) {}
             lockView = null
+        }
+        countdownHandler.removeCallbacks(countdownRunnable)
+        countdownTextView = null
+        lockEndDate = null
+    }
+    
+    private fun updateCountdownText() {
+        val end = lockEndDate
+        val view = countdownTextView
+        if (end != null && view != null) {
+            val remainMs = end.time - System.currentTimeMillis()
+            if (remainMs > 0) {
+                val totalSecs = (remainMs / 1000).toInt()
+                val hours = totalSecs / 3600
+                val mins = (totalSecs % 3600) / 60
+                val secs = totalSecs % 60
+                val text = if (hours > 0) "${hours}h ${mins}m ${secs}s" else "${mins}m ${secs}s"
+                view.text = text
+            } else {
+                view.text = "Unlocking soon..."
+                hideLockScreen()
+                // Send intent to HIDE_OVERLAY if needed, or overlay is just lock view
+            }
         }
     }
     

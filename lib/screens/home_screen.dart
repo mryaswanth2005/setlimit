@@ -15,51 +15,94 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  Timer? _refreshTimer;
-
+class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    // Initialize provider when screen loads
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<AppStateProvider>().initialize();
-      
-      // Start periodic refresh to update scroll counts in real-time
-      _refreshTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) {
-          context.read<AppStateProvider>().refreshLimitsFromStorage();
-        }
-      });
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    // Refresh counts when app resumes from background
-    if (state == AppLifecycleState.resumed) {
-      context.read<AppStateProvider>().refreshCounters();
-    }
-  }
-
-  @override
-  void dispose() {
-    _refreshTimer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
+    // No timer or redirects needed, handled reactively top-level.
   }
 
   @override
   Widget build(BuildContext context) {
-    final savedLimits = context.watch<AppStateProvider>().savedLimits;
+    final provider = context.watch<AppStateProvider>();
+    final savedLimits = provider.savedLimits;
+
+    debugPrint(
+      'HomeScreen limits: ${savedLimits.map((l) => '${l.appNames}: ${l.currentScrollUsed}/${l.scrollLimit}').join(' | ')}',
+    );
 
     return Scaffold(
       backgroundColor: Colors.white,
+      endDrawer: Drawer(
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.horizontal(left: Radius.circular(20)),
+        ),
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
+                child: Text(
+                  'Set Limit',
+                  style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF263A96),
+                    letterSpacing: 1,
+                  ),
+                ),
+              ),
+              const Divider(color: Colors.black12, height: 1),
+              const SizedBox(height: 16),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24.0),
+                leading: const Icon(
+                  Icons.note_alt_outlined,
+                  color: Color(0xFF263A96),
+                  size: 28,
+                ),
+                title: const Text(
+                  'Notes',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black87,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context); // Close drawer
+                 
+                },
+              ),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24.0),
+                leading: const Icon(
+                  Icons.check_box_outlined,
+                  color: Color(0xFF263A96),
+                  size: 28,
+                ),
+                title: const Text(
+                  'To-Do',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black87,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context); // Close drawer
+                 
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
       appBar: AppBar(
         title: const Text(
-          'SetLimit',
+          'Set Limit',
           style: TextStyle(
             letterSpacing: 1,
             color: Color(0xFF263A96),
@@ -71,77 +114,81 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         elevation: 0,
         automaticallyImplyLeading: false,
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: GestureDetector(
-              onTap: () {
-                Scaffold.of(context).openEndDrawer();
-              },
-              child: Image.asset('assets/menu.png', width: 24, height: 24),
-            ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: savedLimits.isEmpty
-                ? _buildEmptyState(context)
-                : _buildLimitsList(context, savedLimits),
-          ),
-
-          // Set App Limit Button
-          Padding(
-            padding: EdgeInsets.only(
-              left: MediaQuery.of(context).size.width * 0.06,
-              right: MediaQuery.of(context).size.width * 0.06,
-              bottom: 30.0,
-              top: 20.0,
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: ElevatedButton(
-                onPressed: () {
-                  showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    shape: const RoundedRectangleBorder(
-                      borderRadius: BorderRadius.only(
-                        topLeft: Radius.circular(20),
-                        topRight: Radius.circular(20),
-                      ),
-                    ),
-                    builder: (context) => const SetAppLimitScreen(),
-                  );
+          Builder(
+            builder: (context) => Padding(
+              padding: const EdgeInsets.only(right: 16.0),
+              child: GestureDetector(
+                onTap: () {
+                  //Scaffold.of(context).openEndDrawer();
                 },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF3B4CC9),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  elevation: 2,
-                ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.add, color: Colors.white),
-                    SizedBox(width: 8),
-                    Text(
-                      'Set App Limit',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
+                child: Image.asset('assets/menu.png', width: 24, height: 24),
               ),
             ),
           ),
         ],
       ),
+      body: provider.isLoading
+          ? const SizedBox.shrink()
+          : Column(
+              children: [
+                Expanded(
+                  child: savedLimits.isEmpty
+                      ? _buildEmptyState(context)
+                      : _buildLimitsList(context, savedLimits),
+                ),
+
+                // Set App Limit Button
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: MediaQuery.of(context).size.width * 0.06,
+                    right: MediaQuery.of(context).size.width * 0.06,
+                    bottom: 30.0,
+                    top: 20.0,
+                  ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.only(
+                              topLeft: Radius.circular(20),
+                              topRight: Radius.circular(20),
+                            ),
+                          ),
+                          builder: (context) => const SetAppLimitScreen(),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF3B4CC9),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        elevation: 2,
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.add, color: Colors.white),
+                          SizedBox(width: 8),
+                          Text(
+                            'Set App Limit',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 
@@ -273,7 +320,9 @@ class _AppLimitCardState extends State<_AppLimitCard> {
     if (widget.limit.isLocked && widget.limit.lockEndTime != null) {
       _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) {
-          final remaining = widget.limit.lockEndTime!.difference(DateTime.now());
+          final remaining = widget.limit.lockEndTime!.difference(
+            DateTime.now(),
+          );
           if (remaining.isNegative) {
             _countdownTimer?.cancel();
           }
@@ -301,22 +350,65 @@ class _AppLimitCardState extends State<_AppLimitCard> {
     return '${seconds}s';
   }
 
-  /// Format time used display: e.g. "12m / 30m"
-  String _formatTimeUsed(int usedMinutes, int totalMinutes) {
-    String fmt(int mins) {
-      if (mins >= 60) {
-        final h = mins ~/ 60;
-        final m = mins % 60;
-        return m > 0 ? '${h}h ${m}m' : '${h}h';
-      }
-      return '${mins}m';
+  /// Format time left display: e.g. "48s left" for <3min, else "4m left" for >=3min
+  String _formatTimeUsed(int usedSeconds, int totalMinutes) {
+    final totalSeconds = totalMinutes * 60;
+    final remainingSeconds = (totalSeconds - usedSeconds).clamp(
+      0,
+      totalSeconds,
+    );
+
+    debugPrint(
+      '_formatTimeUsed: usedSeconds=$usedSeconds, totalMinutes=$totalMinutes, remainingSeconds=$remainingSeconds',
+    );
+
+    if (remainingSeconds == 0) {
+      return '0s left';
     }
-    return '${fmt(usedMinutes)} / ${fmt(totalMinutes)}';
+
+    String fmt(int mins) {
+      if (mins == 0) return '0';
+      final h = mins ~/ 60;
+      final m = mins % 60;
+      if (h > 0 && m > 0) return '${h}hr ${m}m';
+      if (h > 0) return '${h}hr';
+      return '${m}m';
+    }
+
+    if (totalMinutes < 3) {
+      String leftStr;
+      final h = remainingSeconds ~/ 3600;
+      final m = (remainingSeconds % 3600) ~/ 60;
+      final s = remainingSeconds % 60;
+
+      if (h > 0) {
+        leftStr = '${h}hr ${m}m ${s}s';
+      } else if (m > 0) {
+        leftStr = '${m}m ${s}s';
+      } else {
+        leftStr = '${s}s';
+      }
+
+      return '$leftStr left';
+    } else {
+      final m = remainingSeconds ~/ 60;
+      if (m <= 0) {
+        return '${remainingSeconds}s left'; // Fallback to seconds if under 1 min left
+      }
+      return '${fmt(m)} left';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final limit = widget.limit;
+    final bool showTimeProgress =
+        limit.totalTimeLimitMinutes > 0 ||
+        (!limit.hasScrollableApp && limit.totalTimeLimitMinutes == 0);
+    final bool showTimeBadge =
+        limit.totalTimeLimitMinutes > 0 ||
+        (!limit.hasScrollableApp && limit.totalTimeLimitMinutes == 0);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -395,13 +487,17 @@ class _AppLimitCardState extends State<_AppLimitCard> {
                     child: Container(
                       padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
-                        color: limit.isLocked ? Colors.grey[200] : Colors.red[50],
+                        color: limit.isLocked
+                            ? Colors.grey[200]
+                            : Colors.red[50],
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Icon(
                         limit.isLocked ? Icons.lock : Icons.delete_outline,
                         size: 18,
-                        color: limit.isLocked ? Colors.grey[400] : Colors.red[400],
+                        color: limit.isLocked
+                            ? Colors.grey[400]
+                            : Colors.red[400],
                       ),
                     ),
                   ),
@@ -457,26 +553,30 @@ class _AppLimitCardState extends State<_AppLimitCard> {
             ],
 
             // Progress bars for usage
-            if (limit.totalTimeLimitMinutes > 0) ...[
+            if (showTimeProgress) ...[
               _UsageProgressBar(
                 label: 'Time',
                 current: limit.currentTimeUsedMinutes,
                 total: limit.totalTimeLimitMinutes,
                 progress: limit.timeProgress,
-                displayText: _formatTimeUsed(limit.currentTimeUsedMinutes, limit.totalTimeLimitMinutes),
+                displayText: _formatTimeUsed(
+                  limit.currentTimeUsedSeconds,
+                  limit.totalTimeLimitMinutes,
+                ),
                 color: limit.timeProgress >= 1.0
                     ? Colors.red
                     : const Color(0xFF263A96),
               ),
               const SizedBox(height: 8),
             ],
-            if (limit.hasScrollableApp) ...[
+            if (limit.hasScrollableApp && limit.scrollLimit > 0) ...[
               _UsageProgressBar(
                 label: 'Scrolls',
                 current: limit.currentScrollUsed,
                 total: limit.scrollLimit,
                 progress: limit.scrollProgress,
-                displayText: '${limit.currentScrollUsed} / ${limit.scrollLimit}',
+                displayText:
+                    '${limit.currentScrollUsed} / ${limit.scrollLimit}',
                 color: limit.scrollProgress >= 1.0
                     ? Colors.red
                     : const Color(0xFF263A96),
@@ -493,8 +593,8 @@ class _AppLimitCardState extends State<_AppLimitCard> {
                   label: 'Lock',
                   value: limit.lockTime,
                 ),
-                // Time limit - only show if set
-                if (limit.totalTimeLimitMinutes > 0) ...[
+                // Time limit - show for explicit time or non-scrollable zero-limit
+                if (showTimeBadge) ...[
                   const SizedBox(width: 10),
                   _LimitBadge(
                     icon: Icons.timer,
@@ -502,8 +602,8 @@ class _AppLimitCardState extends State<_AppLimitCard> {
                     value: limit.timeLimitFormatted,
                   ),
                 ],
-                // Scroll limit - only show if scrollable app selected
-                if (limit.hasScrollableApp) ...[
+                // Scroll limit - only show if scrollable app and non-zero scroll limit
+                if (limit.hasScrollableApp && limit.scrollLimit > 0) ...[
                   const SizedBox(width: 10),
                   _LimitBadge(
                     icon: Icons.swipe_vertical,

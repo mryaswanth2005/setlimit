@@ -11,11 +11,9 @@ class LockScreenWrapper extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<AppStateProvider>(
       builder: (context, provider, child) {
-        // Determine which app is locked and find its limit
         String appName = "App";
         AppLimit? matchedLimit;
 
-        // Check saved limits for locked apps
         for (final limit in provider.savedLimits) {
           if (limit.isLocked) {
             appName = limit.appNames;
@@ -24,7 +22,6 @@ class LockScreenWrapper extends StatelessWidget {
           }
         }
 
-        // Fallback to legacy counters
         if (matchedLimit == null) {
           if (provider.instagramCounter.isLocked) {
             appName = "Instagram";
@@ -33,10 +30,7 @@ class LockScreenWrapper extends StatelessWidget {
           }
         }
 
-        return LockScreenOverlay(
-          appName: appName,
-          appLimit: matchedLimit,
-        );
+        return LockScreenOverlay(appName: appName, appLimit: matchedLimit);
       },
     );
   }

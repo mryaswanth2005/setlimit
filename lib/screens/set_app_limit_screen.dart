@@ -222,10 +222,10 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      // For non-scrollable apps, no scroll picker is displayed.
                     ],
 
-                    // picker row: always show selector so user can toggle back
-                    // and forth between scroll and time modes.
+                    // picker row: show selector only for scrollable apps.
                     if (hasScrollableApp) ...<Widget>[
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -654,6 +654,22 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
       return;
     }
 
+    final hasScrollable = _hasScrollableAppSelected();
+    
+    // Validate time limit for non-scrollable apps OR when editing time limit
+    if (!hasScrollable || !editingScrollLimit) {
+      if (timeLimitHours == 0 && timeLimitMinutes == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please set a time limit greater than 0'),
+            backgroundColor: Colors.red,
+            duration: Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+    }
+
     // Check if any selected app already has a limit
     final provider = context.read<AppStateProvider>();
     for (final app in selectedApps) {
@@ -670,16 +686,21 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
       }
     }
 
-    final hasScrollable = _hasScrollableAppSelected();
+    final effectiveScrollLimit = hasScrollable 
+        ? (editingScrollLimit ? scrollLimitCount : 0) 
+        : 0;
+        
+    final effectiveHours = (!hasScrollable || !editingScrollLimit) ? timeLimitHours : 0;
+    final effectiveMinutes = (!hasScrollable || !editingScrollLimit) ? timeLimitMinutes : 0;
 
     // Create AppLimit and save to provider
     final appLimit = AppLimit(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       apps: selectedApps,
       lockTime: lockTimes[lockTimeIndex],
-      scrollLimit: scrollLimitCount,
-      timeLimitHours: timeLimitHours,
-      timeLimitMinutes: timeLimitMinutes,
+      scrollLimit: effectiveScrollLimit,
+      timeLimitHours: effectiveHours,
+      timeLimitMinutes: effectiveMinutes,
       hasScrollableApp: hasScrollable,
     );
 

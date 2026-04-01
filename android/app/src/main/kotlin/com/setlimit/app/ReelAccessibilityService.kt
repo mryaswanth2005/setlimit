@@ -24,17 +24,27 @@ import java.util.TimeZone
 class ReelAccessibilityService : AccessibilityService() {
     private val TAG = "ReelAccessibilityService"
     private lateinit var prefs: SharedPreferences
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun getFlutterPrefs(): SharedPreferences {
+        return getSharedPreferences(
+            "FlutterSharedPreferences",
+            Context.MODE_PRIVATE
+        )
+    }
     
     // Legacy counters
     private var lastScrollTime: Long = 0
-    private val SCROLL_DEBOUNCE_MS = 1200L  // 1.2 seconds - tuned for Reels/Shorts swipe cadence
-    
-    // Per-app scroll debounce tracking to avoid cross-app interference
+    private val SCROLL_DEBOUNCE_MS = 700L  // 0.7 seconds: reduced debounce to avoid dropped fast swipes
     private val perAppLastScrollTime = mutableMapOf<String, Long>()
-    
+    private val perAppLastContentTime = mutableMapOf<String, Long>()
+
     // Track last scroll position to detect actual movement
     private var lastScrollY: Int = 0
-    private val MIN_SCROLL_DISTANCE = 50
+    private val MIN_SCROLL_DISTANCE = 30
+    private val SCROLL_COUNT_DEBOUNCE_MS = 500L
+    private val perAppLastScrollX = mutableMapOf<String, Int>()
+    private val perAppLastScrollY = mutableMapOf<String, Int>()
     
     // Notification
     private val UNLOCK_CHANNEL_ID = "setlimit_unlock_notifications"
@@ -72,6 +82,7 @@ class ReelAccessibilityService : AccessibilityService() {
     private var currentForegroundApp: String? = null
     private var appStartTimeMillis: Long = 0L
     private var isScreenOn: Boolean = true  // Track screen state to avoid counting idle time
+    private var timeTrackingTimer: java.util.Timer? = null
 
     // Screen off/on receiver: commit time when screen turns off, restart when screen turns on
     private val screenStateReceiver = object : BroadcastReceiver() {
@@ -115,7 +126,7 @@ class ReelAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.d(TAG, "Accessibility Service Connected")
-        prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        prefs = getFlutterPrefs()
 
         val filter = IntentFilter("com.setlimit.app.COUNTER_RESET")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -145,7 +156,41 @@ class ReelAccessibilityService : AccessibilityService() {
             notificationTimeout = 100
         }
         serviceInfo = info
-        
+
+        // Start periodic time tracking for foreground app usage (1s granularity)
+        timeTrackingTimer = java.util.Timer()
+        timeTrackingTimer?.scheduleAtFixedRate(object : java.util.TimerTask() {
+            override fun run() {
+                val rootPkg = rootInActiveWindow?.packageName?.toString()
+                if (rootPkg != null && rootPkg != currentForegroundApp) {
+                    val oldForeground = currentForegroundApp
+                    if (oldForeground != null && oldForeground != "com.setlimit.app" && oldForeground != "com.android.launcher" && oldForeground != "com.android.systemui") {
+                        if (isScreenOn && appStartTimeMillis > 0) {
+                            val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
+                            if (timeSpentMillis > 0) {
+                                updateDynamicLimits(oldForeground, 0, timeSpentMillis)
+                            }
+                        }
+                    }
+                    currentForegroundApp = rootPkg
+                    appStartTimeMillis = if (isScreenOn) System.currentTimeMillis() else 0L
+                }
+
+                val pkg = currentForegroundApp
+                if (pkg != null && pkg != "com.setlimit.app" && pkg != "com.android.launcher" && pkg != "com.android.systemui" && isScreenOn) {
+                    val now = System.currentTimeMillis()
+                    val timeSpent = now - appStartTimeMillis
+                    appStartTimeMillis = now
+                    if (timeSpent > 0) {
+                        updateDynamicLimits(pkg, 0, timeSpent)
+                    }
+                }
+                
+                // Background check for expirations across ALL configured apps
+                checkAllExpirations()
+            }
+        }, 1000, 1000)
+
         // Create notification channel for unlock alerts
         createUnlockNotificationChannel()
     }
@@ -199,9 +244,8 @@ class ReelAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 val packageName = event.packageName?.toString() ?: return
-                
+
                 if (packageName != currentForegroundApp) {
-                    // Left previous app, commit time spent (only if screen is on and timer is valid)
                     if (currentForegroundApp != null && currentForegroundApp != "com.setlimit.app" && currentForegroundApp != "com.android.launcher" && currentForegroundApp != "com.android.systemui") {
                         if (isScreenOn && appStartTimeMillis > 0) {
                             val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
@@ -212,108 +256,218 @@ class ReelAccessibilityService : AccessibilityService() {
                     }
                     currentForegroundApp = packageName
                     appStartTimeMillis = if (isScreenOn) System.currentTimeMillis() else 0L
-                }
-
-                // Initial process into the new package to check for locks immediately
-                if (packageName != "com.setlimit.app" && packageName != "com.android.launcher" && packageName != "com.android.systemui") {
-                    if (isScreenOn && appStartTimeMillis > 0) {
-                        val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
-                        appStartTimeMillis = System.currentTimeMillis()
-                        updateDynamicLimits(packageName, 0, timeSpentMillis)
-                    } else {
-                        // Screen just turned on or timer was reset — just check for locks, don't add time
-                        appStartTimeMillis = System.currentTimeMillis()
+                    
+                    if (packageName != "com.setlimit.app" && packageName != "com.android.launcher" && packageName != "com.android.systemui") {
                         updateDynamicLimits(packageName, 0, 0)
+                    } else if (packageName == "com.android.launcher" || packageName == "com.android.systemui") {
+                        // User went to home screen or recents, stop enforcing lock overlay
+                        val hideIntent = Intent(this, OverlayService::class.java).apply {
+                            action = "HIDE_LOCK_SCREEN"
+                        }
+                        startService(hideIntent)
                     }
                 }
 
-                // Legacy Setup
-                if (isTargetApp(packageName)) {
-                    Log.d(TAG, "Foreground app: $packageName")
+                // Check if this app is currently locked per saved limits.
+                val lockedLimit = getLockedLimitForPackage(packageName)
+                if (lockedLimit != null) {
+                    showDynamicLockOverlay(lockedLimit, packageName)
+                    Log.d(TAG, "Blocking locked app launch: $packageName")
+                    return
+                } else {
+                    // Hide overlay only if switching to an unlocked app, not when overlay/launcher shows
+                    val isSystemApp = packageName == "com.setlimit.app" || 
+                                     packageName == "com.android.systemui" || 
+                                     packageName.contains("launcher")
+                    if (!isSystemApp) {
+                        val intent = Intent(this, OverlayService::class.java).apply {
+                            action = "HIDE_LOCK_SCREEN"
+                        }
+                        startService(intent)
+                    }
                 }
+                Log.d(TAG, "Foreground app: $packageName")
             }
 
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                val packageName = event.packageName?.toString() ?: return
-                
-                // Filter out non-content scrolls (typing, keyboard, spinners, etc.)
-                val sourceClassName = event.className?.toString() ?: ""
-                
-                // Skip if source is a known non-content view (text fields, pickers, etc.)
-                if (IGNORED_VIEW_CLASSES.any { sourceClassName.contains(it, ignoreCase = true) }) {
-                    Log.d(TAG, "Ignoring scroll from ignored view: $sourceClassName")
-                    return
-                }
-                
-                // Only count vertical scrolls (fromIndex/toIndex changing means vertical content)
-                // Horizontal scrolls (tabs, carousels) should not count
-                val fromIndex = event.fromIndex
-                val toIndex = event.toIndex
-                val itemCount = event.itemCount
-                val scrollY = event.scrollY
-                val scrollX = event.scrollX
-                
-                // Skip horizontal-only scrolls (scrollX changes but scrollY doesn't)
-                if (scrollX > 0 && scrollY <= 0 && fromIndex < 0 && toIndex < 0) {
-                    Log.d(TAG, "Ignoring horizontal scroll from: $sourceClassName")
-                    return
-                }
-                
-                // For content feeds, require meaningful vertical movement
-                // itemCount > 0 usually indicates a list/grid with items (content feed)
-                // fromIndex/toIndex >= 0 indicates item position changes (feed scrolling)
-                val isContentFeedScroll = (itemCount > 0 && (fromIndex >= 0 || toIndex >= 0)) ||
-                    SCROLLABLE_VIEW_CLASSES.any { sourceClassName.contains(it, ignoreCase = true) }
-                
-                if (!isContentFeedScroll) {
-                    Log.d(TAG, "Ignoring non-feed scroll from: $sourceClassName (items=$itemCount, from=$fromIndex, to=$toIndex)")
-                    return
-                }
-                
-                val currentTime = System.currentTimeMillis()
-                
-                // Per-app debounce - each app has its own scroll timer
-                // This prevents cross-app interference and correctly tracks per-app swiping
-                val lastAppScroll = perAppLastScrollTime[packageName] ?: 0L
-                val timeSinceLastScroll = currentTime - lastAppScroll
-                
-                if (timeSinceLastScroll < SCROLL_DEBOUNCE_MS) {
-                    Log.d(TAG, "Ignoring scroll for $packageName (too soon): ${timeSinceLastScroll}ms since last")
-                    return
-                }
-                
-                // Log and count the scroll
-                Log.d(TAG, "\u2713 COUNTING scroll for $packageName from $sourceClassName (${timeSinceLastScroll}ms since last)")
-                perAppLastScrollTime[packageName] = currentTime
-                lastScrollTime = currentTime
-                
-                updateDynamicLimits(packageName, 1, 0)
+            AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                handleScrollOrContentEvent(event)
+            }
+        }
+    }
 
-                // Legacy Usage Update
-                if (isTargetApp(packageName)) {
-                    val appType = when (packageName) {
-                        "com.instagram.android" -> "instagram"
-                        "com.google.android.youtube" -> "youtube"
-                        else -> null
+    private fun handleScrollOrContentEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+
+        val packageName = event.packageName?.toString() ?: return
+
+        if (packageName == "com.setlimit.app" || packageName == "com.android.launcher" || packageName == "com.android.systemui") return
+
+        val sourceClassName = event.className?.toString() ?: ""
+        if (IGNORED_VIEW_CLASSES.any { sourceClassName.contains(it, ignoreCase = true) }) {
+            Log.d(TAG, "Ignoring scroll from ignored view: $sourceClassName")
+            return
+        }
+
+        val currentTime = System.currentTimeMillis()
+        val lastCountTime = perAppLastContentTime[packageName] ?: 0L
+        val timeSinceLastCount = currentTime - lastCountTime
+
+        // Count app time usage once per second.
+        if (appStartTimeMillis > 0 && isScreenOn && packageName == currentForegroundApp) {
+            val timeDelta = currentTime - appStartTimeMillis
+            if (timeDelta >= 1000) {
+                updateDynamicLimits(packageName, 0, timeDelta)
+                appStartTimeMillis = currentTime
+            }
+        }
+
+        var shouldCountScroll = false
+
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                val scrollX = event.scrollX
+                val scrollY = event.scrollY
+                val lastX = perAppLastScrollX[packageName] ?: 0
+                val lastY = perAppLastScrollY[packageName] ?: 0
+                
+                val isSocialApp = packageName == "com.google.android.youtube" || 
+                                  packageName == "com.instagram.android" || 
+                                  packageName == "com.zhiliaoapp.musically" // TikTok
+
+                // Pixel coordinates are considered valid if they are positive 
+                // (often -1 is returned for ViewPagers/item-based scrolling)
+                val isValidCoord = scrollX > 0 || scrollY > 0 || lastX > 0 || lastY > 0
+                
+                if (isValidCoord) {
+                    val deltaX = Math.abs(scrollX - lastX)
+                    val deltaY = Math.abs(scrollY - lastY)
+                    
+                    if (deltaX < MIN_SCROLL_DISTANCE && deltaY < MIN_SCROLL_DISTANCE) {
+                        return // Ignore tiny pixel movements
                     }
-                    if (appType != null) {
-                        incrementCounter(appType)
+                    
+                    // Only update last coordinates if they are valid
+                    if (scrollX > 0 || scrollY > 0) {
+                        perAppLastScrollX[packageName] = scrollX
+                        perAppLastScrollY[packageName] = scrollY
                     }
+                } else if (!isSocialApp) {
+                    // For non-social apps, ignore scroll events that have no pixel delta
+                    return
                 }
+
+                // If we reach here, either it's a valid pixel scroll OR it's a social app item scroll
+                
+                // Apply debounce strictly to SCROLL events, not content changes
+                val lastScrollTimeRecord = perAppLastScrollTime[packageName] ?: 0L
+                val timeSinceLastScroll = currentTime - lastScrollTimeRecord
+                
+                if (timeSinceLastScroll < SCROLL_COUNT_DEBOUNCE_MS) {
+                    return
+                }
+
+                perAppLastScrollTime[packageName] = currentTime
+                shouldCountScroll = true
             }
 
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                // DISABLED: This was counting too many events (buttons, comments, etc.)
-                // We rely only on TYPE_VIEW_SCROLLED now for accuracy
+                // We keep track of this for other transition logic if needed, 
+                // but do NOT let it suppress scroll events.
+                perAppLastContentTime[packageName] = currentTime
+                return // We don't count content changes as scrolls directly
+            }
+
+            else -> return
+        }
+
+        if (shouldCountScroll) {
+            updateDynamicLimits(packageName, 1, 0)
+        }
+
+        // Dynamic limits already incremented via updateDynamicLimits below
+    }
+
+    private fun checkAllExpirations() {
+        synchronized(this) {
+            try {
+                val prefs = getFlutterPrefs()
+                val jsonStr = prefs.getString("flutter.saved_app_limits", "[]") ?: "[]"
+                if (jsonStr == "[]" || jsonStr.isEmpty()) return
+                
+                val array = org.json.JSONArray(jsonStr)
+                var modified = false
+                val now = java.util.Date()
+                
+                for (i in 0 until array.length()) {
+                    val limitObj = array.getJSONObject(i)
+                    val isLocked = limitObj.optBoolean("isLocked", false)
+                    
+                    if (isLocked) {
+                        val lockEndTimeStr = limitObj.optString("lockEndTime", "")
+                        if (lockEndTimeStr.isNotEmpty()) {
+                            val lockEnd = parseIsoDate(lockEndTimeStr)
+                            if (lockEnd != null && now.after(lockEnd)) {
+                                limitObj.put("isLocked", false)
+                                limitObj.remove("lockEndTime")
+                                limitObj.put("currentScrollUsed", 0)
+                                limitObj.put("currentTimeUsedMinutes", 0)
+                                limitObj.put("currentTimeUsedSeconds", 0)
+                                
+                                val limitId = limitObj.optString("id", "")
+                                if (limitId.isNotEmpty()) {
+                                    prefs.edit().remove("flutter.LIMIT_MILLIS_$limitId").apply()
+                                }
+                                modified = true
+                                
+                                var unlockedAppName = "App"
+                                try {
+                                    val apps = limitObj.getJSONArray("apps")
+                                    for (j in 0 until apps.length()) {
+                                        val app = apps.getJSONObject(j)
+                                        val name = app.optString("name", "")
+                                        if (name.isNotEmpty()) {
+                                            unlockedAppName = name
+                                            break
+                                        }
+                                    }
+                                } catch (_: Exception) {}
+                                
+                                sendUnlockNotification(unlockedAppName)
+                                
+                                val intent = Intent(this@ReelAccessibilityService, OverlayService::class.java).apply {
+                                    action = "HIDE_LOCK_SCREEN"
+                                }
+                                startService(intent)
+                            }
+                        }
+                    }
+                }
+                
+                if (modified) {
+                    val success = prefs.edit().putString("flutter.saved_app_limits", array.toString()).commit()
+                    if (success) {
+                        mainHandler.post {
+                            MainActivity.methodChannelInstance?.invokeMethod("onLimitsUpdated", null)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
         }
     }
 
     private fun updateDynamicLimits(packageName: String, scrolls: Int, timeSpentMillis: Long) {
-        // Never track or lock our own app
-        if (packageName == "com.setlimit.app") return
-        
+        synchronized(this) {
+            // Never track or lock our own app
+            if (packageName == "com.setlimit.app") return
+
+        // Refresh preferences each call to make sure we read the latest value
+        val prefs = getFlutterPrefs()
+
         val jsonStr = prefs.getString("flutter.saved_app_limits", "[]") ?: "[]"
+        Log.d(TAG, "Loaded flutter.saved_app_limits: $jsonStr")
         if (jsonStr == "[]" || jsonStr.isEmpty()) {
             Log.d(TAG, "No saved limits found")
             return
@@ -326,6 +480,7 @@ class ReelAccessibilityService : AccessibilityService() {
             var modified = false
             val now = Date()
             var foundMatch = false
+            val appsReachedLimit = mutableListOf<String>()
 
             for (i in 0 until array.length()) {
                 val limitObj = array.getJSONObject(i)
@@ -356,6 +511,7 @@ class ReelAccessibilityService : AccessibilityService() {
                             limitObj.remove("lockEndTime")
                             limitObj.put("currentScrollUsed", 0)
                             limitObj.put("currentTimeUsedMinutes", 0)
+                            limitObj.put("currentTimeUsedSeconds", 0)
                             val limitId = limitObj.optString("id", "")
                             if (limitId.isNotEmpty()) {
                                 prefs.edit().remove("flutter.LIMIT_MILLIS_$limitId").apply()
@@ -399,10 +555,43 @@ class ReelAccessibilityService : AccessibilityService() {
                     continue
                 }
 
+                // Pre-check for 0-minute non-scrollable or already exceeded limits.
+                val hasScrollable = limitObj.optBoolean("hasScrollableApp", false)
+                val scrollLimit = limitObj.optInt("scrollLimit", 0)
+                val curScroll = limitObj.optInt("currentScrollUsed", 0)
+                val hoursLimit = limitObj.optInt("timeLimitHours", 0)
+                val minsLimit = limitObj.optInt("timeLimitMinutes", 0)
+                val totalTimeLimit = (hoursLimit * 60) + minsLimit
+                val curTime = limitObj.optInt("currentTimeUsedMinutes", 0)
+                val isTimeLimitActive = totalTimeLimit > 0
+
+                val alreadyLimitReached = (scrollLimit > 0 && curScroll >= scrollLimit) ||
+                    (isTimeLimitActive && curTime >= totalTimeLimit)
+
+                if (alreadyLimitReached) {
+                    val lockTimeStr = limitObj.optString("lockTime", "30min")
+                    val lockDurationMs = parseLockTimeMs(lockTimeStr)
+                    val endLockDate = Date(System.currentTimeMillis() + lockDurationMs)
+
+                    limitObj.put("isLocked", true)
+                    limitObj.put("lockEndTime", formatIsoDate(endLockDate))
+                    Log.d(TAG, "Dynamic limit already reached, locking $packageName until ${formatIsoDate(endLockDate)}")
+                    showDynamicLockOverlay(limitObj, packageName)
+
+                        mainHandler.post {
+                            MainActivity.methodChannelInstance?.invokeMethod("onLimitReached", mapOf(
+                                "appType" to packageName
+                            ))
+                        }
+
+                    modified = true
+                    continue
+                }
+
                 // Add time and scroll usage
                 var changedUsage = false
                 val limitId = limitObj.optString("id", "")
-                
+
                 if (timeSpentMillis > 0 && limitId.isNotEmpty()) {
                     val prevMillis = prefs.getLong("flutter.LIMIT_MILLIS_$limitId", 0L)
                     val totalMillis = prevMillis + timeSpentMillis
@@ -410,18 +599,24 @@ class ReelAccessibilityService : AccessibilityService() {
                     val remainderMillis = totalMillis % 60000
                     prefs.edit().putLong("flutter.LIMIT_MILLIS_$limitId", remainderMillis).apply()
 
+                    val currentMins = limitObj.optInt("currentTimeUsedMinutes", 0)
                     if (addedMinutes > 0) {
-                        val currentMins = limitObj.optInt("currentTimeUsedMinutes", 0)
                         limitObj.put("currentTimeUsedMinutes", currentMins + addedMinutes)
-                        changedUsage = true
                     }
+                    
+                    // Save total seconds for precise real-time dashboard display
+                    val totalSeconds = (currentMins + addedMinutes) * 60 + (remainderMillis / 1000).toInt()
+                    limitObj.put("currentTimeUsedSeconds", totalSeconds)
+                    changedUsage = true
                 }
 
-                if (scrolls > 0) {
+                if (scrolls > 0 && hasScrollable && scrollLimit > 0) {
                     val currentScrolls = limitObj.optInt("currentScrollUsed", 0)
                     limitObj.put("currentScrollUsed", currentScrolls + scrolls)
                     changedUsage = true
                     Log.d(TAG, "Scroll counted for $packageName: ${currentScrolls + scrolls}")
+                } else if (scrolls > 0) {
+                    Log.d(TAG, "Ignoring scroll for non-scrollable app limit ($packageName)")
                 }
 
                 if (changedUsage) {
@@ -437,12 +632,12 @@ class ReelAccessibilityService : AccessibilityService() {
 
                     var limitReached = false
                     var limitType = ""
-                    if (hasScrollable && scrollLimit > 0 && curScroll >= scrollLimit) {
+                    if (scrollLimit > 0 && curScroll >= scrollLimit) {
                         limitReached = true
                         limitType = "scroll"
                         Log.d(TAG, "Scroll limit reached: $curScroll >= $scrollLimit")
                     }
-                    if (totalTimeLimit > 0 && curTime >= totalTimeLimit) {
+                    if (isTimeLimitActive && curTime >= totalTimeLimit) {
                         limitReached = true
                         limitType = if (limitType.isEmpty()) "time" else "both"
                         Log.d(TAG, "Time limit reached: $curTime >= $totalTimeLimit")
@@ -457,6 +652,9 @@ class ReelAccessibilityService : AccessibilityService() {
                         limitObj.put("lockEndTime", formatIsoDate(endLockDate))
                         Log.d(TAG, "Dynamic $limitType limit reached, locking $packageName until ${formatIsoDate(endLockDate)}")
                         showDynamicLockOverlay(limitObj, packageName)
+                        
+                        // We will notify Flutter after commit
+                        appsReachedLimit.add(packageName)
                     }
                 }
             }
@@ -472,6 +670,16 @@ class ReelAccessibilityService : AccessibilityService() {
                 val success = prefs.edit().putString("flutter.saved_app_limits", updatedJson).commit()
                 if (success) {
                     Log.d(TAG, "✓ Updated saved_app_limits in SharedPreferences (immediate)")
+                    
+                    mainHandler.post {
+                        MainActivity.methodChannelInstance?.invokeMethod("onLimitsUpdated", null)
+                        
+                        for (pkg in appsReachedLimit) {
+                            MainActivity.methodChannelInstance?.invokeMethod("onLimitReached", mapOf(
+                                "appType" to pkg
+                            ))
+                        }
+                    }
                 } else {
                     Log.e(TAG, "✗ Failed to update saved_app_limits")
                 }
@@ -479,6 +687,7 @@ class ReelAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing saved_app_limits: ${e.message}")
             e.printStackTrace()
+        }
         }
     }
 
@@ -496,15 +705,56 @@ class ReelAccessibilityService : AccessibilityService() {
     private fun parseIsoDate(isoString: String): Date? {
         try {
             val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+            format.timeZone = java.util.TimeZone.getTimeZone("UTC")
             val cleanStr = if (isoString.contains(".")) isoString.substringBefore(".") else isoString
-            return format.parse(cleanStr)
+            val finalStr = if (cleanStr.endsWith("Z")) cleanStr.substringBefore("Z") else cleanStr
+            return format.parse(finalStr)
         } catch (e: Exception) {
             return null
         }
     }
+
+    private fun getLockedLimitForPackage(packageName: String): org.json.JSONObject? {
+        try {
+            val prefs = getFlutterPrefs()
+            val jsonStr = prefs.getString("flutter.saved_app_limits", "[]") ?: "[]"
+            if (jsonStr == "[]" || jsonStr.isEmpty()) return null
+            val array = org.json.JSONArray(jsonStr)
+            val now = Date()
+            for (i in 0 until array.length()) {
+                val limitObj = array.getJSONObject(i)
+                val apps = limitObj.getJSONArray("apps")
+                var match = false
+                for (j in 0 until apps.length()) {
+                    val app = apps.getJSONObject(j)
+                    if (app.optString("packageName") == packageName) {
+                        match = true
+                        break
+                    }
+                }
+                if (!match) continue
+
+                if (limitObj.optBoolean("isLocked", false)) {
+                    val lockEnd = limitObj.optString("lockEndTime", "")
+                    if (lockEnd.isNotEmpty()) {
+                        val endDate = parseIsoDate(lockEnd)
+                        if (endDate != null && now.before(endDate)) {
+                            return limitObj
+                        }
+                    } else {
+                        return limitObj
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking lock for package $packageName: ${e.message}")
+        }
+        return null
+    }
     
     private fun formatIsoDate(date: Date): String {
-        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)
+        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        format.timeZone = java.util.TimeZone.getTimeZone("UTC")
         return format.format(date)
     }
 
@@ -521,7 +771,8 @@ class ReelAccessibilityService : AccessibilityService() {
 
     private fun isTargetApp(packageName: String?): Boolean {
         return packageName == "com.instagram.android" ||
-               packageName == "com.google.android.youtube"
+               packageName == "com.google.android.youtube" ||
+               packageName == "com.google.android.apps.youtube.music"
     }
 
     private fun incrementCounter(appType: String) {
@@ -531,18 +782,18 @@ class ReelAccessibilityService : AccessibilityService() {
             else -> return
         }
 
-        val currentCount = prefs.getLong(countKey, 0L)
-        val limit = prefs.getLong(limitKey, 50L)
+        val currentCount = prefs.getInt(countKey, 0)
+        val limit = prefs.getInt(limitKey, 50)
 
         val newCount = currentCount + 1
 
-        prefs.edit().putLong(countKey, newCount).apply()
+        prefs.edit().putInt(countKey, newCount).apply()
 
         Log.d(TAG, "[$appType] Count: $newCount / $limit")
 
         MainActivity.methodChannelInstance?.invokeMethod("onCounterUpdated", mapOf(
             "appType" to appType,
-            "count" to newCount.toInt()
+            "count" to newCount
         ))
 
         if (newCount >= limit) {
@@ -570,7 +821,7 @@ class ReelAccessibilityService : AccessibilityService() {
             "youtube" -> "flutter.YOUTUBE_COUNT"
             else -> return
         }
-        prefs.edit().putLong(countKey, 0L).apply()
+        prefs.edit().putInt(countKey, 0).apply()
 
         Log.d(TAG, "Counter reset for $appType")
 

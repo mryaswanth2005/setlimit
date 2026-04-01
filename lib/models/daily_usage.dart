@@ -1,6 +1,6 @@
 import 'package:hive/hive.dart';
 
-part 'daily_usage.g.dart';
+part 'daily_usages.dart';
 
 /// Represents usage data for a single day
 @HiveType(typeId: 0)

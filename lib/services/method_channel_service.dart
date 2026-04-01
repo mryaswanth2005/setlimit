@@ -14,6 +14,9 @@ class MethodChannelService {
   /// Callback for midnight reset
   static Function()? onMidnightReset;
 
+  /// Callback for general limits updates
+  static Function()? onLimitsUpdated;
+
   /// Initialize the method channel and set up listeners
   static void initialize() {
     _platform.setMethodCallHandler(_handleMethod);
@@ -35,6 +38,10 @@ class MethodChannelService {
 
       case 'onMidnightReset':
         onMidnightReset?.call();
+        break;
+
+      case 'onLimitsUpdated':
+        onLimitsUpdated?.call();
         break;
 
       default:
@@ -209,6 +216,15 @@ class MethodChannelService {
     } catch (e) {
       debugPrint('Error getting icon for $packageName: $e');
       return null;
+    }
+  }
+
+  /// Save app limits directly to native SharedPreferences for reliability.
+  Future<void> saveAppLimits(String json) async {
+    try {
+      await _platform.invokeMethod('saveAppLimits', {'json': json});
+    } on PlatformException catch (e) {
+      debugPrint('Error saving app limits on native side: ${e.message}');
     }
   }
 }

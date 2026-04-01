@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reel_tracker/models/app_counter.dart';
 import 'package:reel_tracker/models/app_limit.dart';
@@ -8,8 +7,10 @@ import 'package:reel_tracker/services/method_channel_service.dart';
 import 'package:reel_tracker/services/storage_service.dart';
 import 'package:reel_tracker/services/usage_history_service.dart';
 
+import 'package:flutter/widgets.dart';
+
 /// Provider for managing app state
-class AppStateProvider extends ChangeNotifier {
+class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   final StorageService _storageService = StorageService();
   final MethodChannelService _channelService = MethodChannelService();
 
@@ -31,11 +32,22 @@ class AppStateProvider extends ChangeNotifier {
 
   bool _isAccessibilityEnabled = false;
   bool _hasOverlayPermission = false;
-  bool _isLoading = false;
+  bool _isLoading = true; // Keep splash screen active while init runs
+  bool _isOnboardingComplete = false;
 
   // Saved app limits
   List<AppLimit> _savedLimits = [];
   static const String _savedLimitsKey = 'saved_app_limits';
+
+  AppStateProvider({String? initialLimitsJson}) {
+    if (initialLimitsJson != null && initialLimitsJson.isNotEmpty) {
+      try {
+        _savedLimits = AppLimit.decodeList(initialLimitsJson);
+      } catch (e) {
+        debugPrint('Error decoding initial limits: $e');
+      }
+    }
+  }
 
   // Getters
   AppCounter get instagramCounter => _instagramCounter;
@@ -44,58 +56,79 @@ class AppStateProvider extends ChangeNotifier {
   bool get isAccessibilityEnabled => _isAccessibilityEnabled;
   bool get hasOverlayPermission => _hasOverlayPermission;
   bool get isLoading => _isLoading;
+  bool get isOnboardingCompleteStatus => _isOnboardingComplete;
   bool get hasAllPermissions =>
       _isAccessibilityEnabled && _hasOverlayPermission;
   List<AppLimit> get savedLimits => _savedLimits;
 
   /// Initialize the provider
   Future<void> initialize() async {
-    _isLoading = true;
-    notifyListeners();
+    // Add lifecycle observer
+    WidgetsBinding.instance.addObserver(this);
 
-    // Initialize Services
-    await UsageHistoryService.initialize();
+    final start = DateTime.now();
 
-    // Set up method channel listeners
-    MethodChannelService.onCounterUpdated = _handleCounterUpdate;
-    MethodChannelService.onLimitReached = _handleLimitReached;
-    MethodChannelService.onMidnightReset = _handleMidnightReset;
-    MethodChannelService.initialize();
+    try {
+      // 1. Load limits from storage FIRST so UI renders immediately
+      await _loadSavedLimits();
+      await _loadData();
+      // Check permissions early so routing is accurate after splash.
+      await checkPermissions();
+      _isOnboardingComplete = await isOnboardingComplete();
+    } catch (e) {
+      debugPrint('Error during early initialization: $e');
+    }
 
-    // Process any pending history from native side (e.g. from midnight reset)
-    await _processPendingHistory();
-
-    // Load data from storage
-    await _loadData();
-    await _loadSavedLimits();
-
-    // Check permissions
-    await checkPermissions();
-
-    // Check if any locked apps should be unlocked
-    await checkAndUnlockApps();
+    // Keep splash visible at least long enough to avoid a flash.
+    final minSplashDuration = const Duration(milliseconds: 3000);
+    final elapsed = DateTime.now().difference(start);
+    if (elapsed < minSplashDuration) {
+      await Future.delayed(minSplashDuration - elapsed);
+    }
 
     _isLoading = false;
     notifyListeners();
+
+    // 2. Defer slower initialization steps to the background
+    Future.microtask(() async {
+      try {
+        // Initialize Services
+        await UsageHistoryService.initialize();
+
+        // Set up method channel listeners
+        MethodChannelService.onCounterUpdated = _handleCounterUpdate;
+        MethodChannelService.onLimitReached = _handleLimitReached;
+        MethodChannelService.onMidnightReset = _handleMidnightReset;
+        MethodChannelService.onLimitsUpdated = refreshLimitsFromStorage;
+        MethodChannelService.initialize();
+
+        // Process any pending history from native side (e.g. from midnight reset)
+        await _processPendingHistory();
+
+        // Permissions already checked in early phase.
+
+        // Check if any locked apps should be unlocked
+        await checkAndUnlockApps();
+      } catch (e) {
+        debugPrint('Error during background initialization: $e');
+      }
+    });
   }
 
   /// Process pending history saved by native code during midnight reset
   Future<void> _processPendingHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final pendingDate = prefs.getString('flutter.HISTORY_PENDING_DATE');
+      final pendingDate = prefs.getString('HISTORY_PENDING_DATE');
 
       if (pendingDate != null) {
-        final instagramCount =
-            prefs.getInt('flutter.HISTORY_PENDING_INSTAGRAM') ?? 0;
-        final youtubeCount =
-            prefs.getInt('flutter.HISTORY_PENDING_YOUTUBE') ?? 0;
+        final instagramCount = prefs.getInt('HISTORY_PENDING_INSTAGRAM') ?? 0;
+        final youtubeCount = prefs.getInt('HISTORY_PENDING_YOUTUBE') ?? 0;
         final instagramLimit =
-            prefs.getInt('flutter.HISTORY_PENDING_INSTAGRAM_LIMIT') ?? 0;
-        final youtubeLimit =
-            prefs.getInt('flutter.HISTORY_PENDING_YOUTUBE_LIMIT') ?? 0;
+            prefs.getInt('HISTORY_PENDING_INSTAGRAM_LIMIT') ?? 0;
+        final youtubeLimit = prefs.getInt('HISTORY_PENDING_YOUTUBE_LIMIT') ?? 0;
         final adUnlockUsed =
-            prefs.getBool('flutter.HISTORY_PENDING_AD_UNLOCK') ?? false;
+            prefs.getBool('HISTORY_PENDING_AD_UNLOCK') ?? false;
 
         // Save to Hive
         await UsageHistoryService().saveTodayUsage(
@@ -111,12 +144,12 @@ class AppStateProvider extends ChangeNotifier {
         );
 
         // Clear pending keys
-        await prefs.remove('flutter.HISTORY_PENDING_DATE');
-        await prefs.remove('flutter.HISTORY_PENDING_INSTAGRAM');
-        await prefs.remove('flutter.HISTORY_PENDING_YOUTUBE');
-        await prefs.remove('flutter.HISTORY_PENDING_INSTAGRAM_LIMIT');
-        await prefs.remove('flutter.HISTORY_PENDING_YOUTUBE_LIMIT');
-        await prefs.remove('flutter.HISTORY_PENDING_AD_UNLOCK');
+        await prefs.remove('HISTORY_PENDING_DATE');
+        await prefs.remove('HISTORY_PENDING_INSTAGRAM');
+        await prefs.remove('HISTORY_PENDING_YOUTUBE');
+        await prefs.remove('HISTORY_PENDING_INSTAGRAM_LIMIT');
+        await prefs.remove('HISTORY_PENDING_YOUTUBE_LIMIT');
+        await prefs.remove('HISTORY_PENDING_AD_UNLOCK');
 
         debugPrint('Processed pending history for $pendingDate');
       }
@@ -163,7 +196,7 @@ class AppStateProvider extends ChangeNotifier {
       // Reload SharedPreferences from disk first to pick up native-side changes
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
-      
+
       // Reload counters from SharedPreferences
       final instagramCount = await _storageService.getCounter('instagram');
       final youtubeCount = await _storageService.getCounter('youtube');
@@ -206,21 +239,53 @@ class AppStateProvider extends ChangeNotifier {
       );
     }
     _storageService.saveCounter(appType, count);
+
+    // Keep saved app limit usage in sync with native counter updates.
+    _syncSavedLimitByAppType(appType, count);
+
+    // Refresh limits from storage to immediately reflect lock state updates.
+    refreshLimitsFromStorage();
+
     notifyListeners();
   }
 
+  /// Sync counter value into the saved app limit (if configured for this app)
+  Future<void> _syncSavedLimitByAppType(String appType, int count) async {
+    final packageName = appType == 'youtube'
+        ? 'com.google.android.youtube'
+        : (appType == 'instagram' ? 'com.instagram.android' : null);
+    if (packageName == null) return;
+
+    final index = _savedLimits.indexWhere(
+      (limit) => limit.apps.any((app) => app['packageName'] == packageName),
+    );
+    if (index == -1) return;
+
+    final limit = _savedLimits[index];
+    if (!limit.hasScrollableApp) return;
+
+    // Set to native counter value (not incremental) to keep in sync.
+    if (limit.currentScrollUsed != count) {
+      await updateLimitUsage(limit.id, scrollUsed: count);
+    }
+  }
+
   /// Handle limit reached event
-  void _handleLimitReached(String appType) {
+  Future<void> _handleLimitReached(String appType) async {
     if (appType == 'instagram') {
       _instagramCounter = _instagramCounter.copyWith(isLocked: true);
     } else if (appType == 'youtube') {
       _youtubeCounter = _youtubeCounter.copyWith(isLocked: true);
     }
+
+    debugPrint('Limit reached for $appType, refreshing saved limits...');
+    await refreshLimitsFromStorage();
+
     notifyListeners();
   }
 
   /// Handle midnight reset
-  void _handleMidnightReset() async {
+  Future<void> _handleMidnightReset() async {
     // Process the history that Native side just saved as pending
     await _processPendingHistory();
     await resetAllCounters();
@@ -363,6 +428,8 @@ class AppStateProvider extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('onboarding_complete', true);
+      _isOnboardingComplete = true;
+      notifyListeners();
     } catch (e) {
       debugPrint('Error marking onboarding as complete: $e');
     }
@@ -378,41 +445,23 @@ class AppStateProvider extends ChangeNotifier {
   /// Refresh limits from storage (call periodically to update UI with scroll counts)
   Future<void> refreshLimitsFromStorage() async {
     try {
-      // Check if any locked apps should be unlocked (lock time expired)
-      await checkAndUnlockApps();
-      
       // IMPORTANT: Reload SharedPreferences from disk to pick up native-side changes
-      // Flutter caches SharedPreferences in memory, so without reload() we won't
-      // see values written by the accessibility service on the native side
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
-      
+
       final json = prefs.getString(_savedLimitsKey);
       if (json != null && json.isNotEmpty) {
         final newLimits = AppLimit.decodeList(json);
-        // Only notify if data actually changed to avoid unnecessary rebuilds
-        if (_hasLimitsChanged(newLimits, _savedLimits)) {
-          _savedLimits = newLimits;
-          notifyListeners();
-        }
+        _savedLimits = newLimits;
       }
+
+      // Check if any locked apps should be unlocked (on latest data)
+      await checkAndUnlockApps();
+
+      notifyListeners();
     } catch (e) {
       debugPrint('Error refreshing limits from storage: $e');
     }
-  }
-
-  /// Check if limits have changed (comparing scroll usage)
-  bool _hasLimitsChanged(List<AppLimit> newLimits, List<AppLimit> oldLimits) {
-    if (newLimits.length != oldLimits.length) return true;
-    
-    for (int i = 0; i < newLimits.length; i++) {
-      if (newLimits[i].currentScrollUsed != oldLimits[i].currentScrollUsed ||
-          newLimits[i].currentTimeUsedMinutes != oldLimits[i].currentTimeUsedMinutes ||
-          newLimits[i].isLocked != oldLimits[i].isLocked) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /// Load saved app limits from SharedPreferences
@@ -426,7 +475,9 @@ class AppStateProvider extends ChangeNotifier {
         _savedLimits = AppLimit.decodeList(json);
         debugPrint('Loaded ${_savedLimits.length} limits');
         for (final limit in _savedLimits) {
-          debugPrint('  - Limit for ${limit.appNames}: scroll=${limit.scrollLimit}, time=${limit.totalTimeLimitMinutes}min, hasScrollable=${limit.hasScrollableApp}');
+          debugPrint(
+            '  - Limit for ${limit.appNames}: scroll=${limit.scrollLimit}, time=${limit.totalTimeLimitMinutes}min, hasScrollable=${limit.hasScrollableApp}',
+          );
         }
       } else {
         debugPrint('No saved limits found');
@@ -519,11 +570,19 @@ class AppStateProvider extends ChangeNotifier {
     for (int i = 0; i < _savedLimits.length; i++) {
       final limit = _savedLimits[i];
       if (limit.isLocked && limit.lockEndTime != null) {
-        if (DateTime.now().isAfter(limit.lockEndTime!)) {
+        final now = DateTime.now();
+        final isAfter = now.isAfter(limit.lockEndTime!);
+
+        debugPrint(
+          'checkAndUnlockApps: [${limit.appNames}] isLocked=${limit.isLocked}, lockEndTime=${limit.lockEndTime}, now=$now, isAfter=$isAfter',
+        );
+        if (isAfter) {
+          debugPrint('checkAndUnlockApps: Unlocking ${limit.appNames}');
           _savedLimits[i] = limit.copyWith(
             isLocked: false,
             currentScrollUsed: 0,
             currentTimeUsedMinutes: 0,
+            currentTimeUsedSeconds: 0,
           );
           changed = true;
         }
@@ -569,15 +628,40 @@ class AppStateProvider extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final encoded = AppLimit.encodeList(_savedLimits);
-      debugPrint('Persisting ${_savedLimits.length} limits to SharedPreferences');
+      debugPrint(
+        'Persisting ${_savedLimits.length} limits to SharedPreferences',
+      );
       for (final limit in _savedLimits) {
-        debugPrint('  - ${limit.appNames}: scroll=${limit.scrollLimit}, time=${limit.totalTimeLimitMinutes}min');
+        debugPrint(
+          '  - ${limit.appNames}: scroll=${limit.scrollLimit}, time=${limit.totalTimeLimitMinutes}min',
+        );
       }
       debugPrint('Encoded JSON: $encoded');
       await prefs.setString(_savedLimitsKey, encoded);
+
+      // Additional sync with native code in case the accessibility service reads
+      // immediately and needs the latest limits; using method channel ensures
+      // native storage is consistent.
+      await _channelService.saveAppLimits(encoded);
+
       debugPrint('Limits saved successfully');
     } catch (e) {
       debugPrint('Error persisting saved limits: $e');
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      debugPrint('AppStateProvider: App resumed, checking permissions...');
+      checkPermissions();
+      refreshLimitsFromStorage();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 }

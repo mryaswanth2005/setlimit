@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
+import 'package:reel_tracker/providers/app_state_provider.dart';
 import 'package:reel_tracker/screens/permissionpage.dart';
 import 'onboarding_screen02.dart';
 
@@ -25,7 +27,7 @@ class OnboardingScreen extends StatelessWidget {
         children: [
           // Background SVG
           Positioned(
-            bottom: size.height * 0.4,
+            bottom: size.height * 0.3,
             left: size.width * 0.2,
             child: SvgPicture.asset(
               'assets/BG.svg',
@@ -50,7 +52,7 @@ class OnboardingScreen extends StatelessWidget {
                         ),
                         child: SvgPicture.asset(
                           'assets/onboadingsc1.svg',
-                          width: size.width * 0.85,
+                          width: size.width * 0.70,
                           fit: BoxFit.contain,
                         ),
                       ),
@@ -128,13 +130,17 @@ class OnboardingScreen extends StatelessWidget {
                               children: [
                                 TextButton(
                                   onPressed: () async {
+                                    await context
+                                        .read<AppStateProvider>()
+                                        .markOnboardingComplete();
                                     if (context.mounted) {
-                                      Navigator.pushReplacement(
+                                      Navigator.pushAndRemoveUntil(
                                         context,
                                         MaterialPageRoute(
                                           builder: (context) =>
                                               const Permissionpage(),
                                         ),
+                                        (route) => false,
                                       );
                                     }
                                   },

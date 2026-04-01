@@ -71,7 +71,11 @@ class _LockScreenOverlayState extends State<LockScreenOverlay>
         'Scroll limit reached (${limit.currentScrollUsed}/${limit.scrollLimit})',
       );
     }
-    if (limit.totalTimeLimitMinutes > 0 &&
+
+    final isTimeLimitActive =
+        !limit.hasScrollableApp || limit.totalTimeLimitMinutes > 0;
+
+    if (isTimeLimitActive &&
         limit.currentTimeUsedMinutes >= limit.totalTimeLimitMinutes) {
       reasons.add(
         'Time limit reached (${limit.currentTimeUsedMinutes}/${limit.totalTimeLimitMinutes} min)',

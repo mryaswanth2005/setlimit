@@ -1,11 +1,6 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-// Using PNG for splash logo; no SVG import needed
-import 'package:provider/provider.dart';
-import 'package:reel_tracker/providers/app_state_provider.dart';
-import 'home_screen.dart';
-import 'onboarding_screen01.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -25,13 +20,13 @@ class _SplashScreenState extends State<SplashScreen>
   void initState() {
     super.initState();
 
-    // Fade animation controller
+    // Fade animation controller - smoother for 3s window
     _fadeController = AnimationController(
       duration: const Duration(milliseconds: 1200),
       vsync: this,
     );
 
-    // Scale animation controller
+    // Scale animation controller - smoother
     _scaleController = AnimationController(
       duration: const Duration(milliseconds: 1500),
       vsync: this,
@@ -50,24 +45,6 @@ class _SplashScreenState extends State<SplashScreen>
     // Start animations
     _fadeController.forward();
     _scaleController.forward();
-
-    // Navigate based on onboarding status
-    Future.delayed(const Duration(milliseconds: 2500), () async {
-      if (!mounted) return;
-      final navigator = Navigator.of(context);
-      final appState = context.read<AppStateProvider>();
-      final isOnboardingDone = await appState.isOnboardingComplete();
-
-      if (mounted) {
-        navigator.pushReplacement(
-          MaterialPageRoute(
-            builder: (context) => isOnboardingDone
-                ? const HomeScreen()
-                : const OnboardingScreen(),
-          ),
-        );
-      }
-    });
   }
 
   @override
@@ -82,7 +59,7 @@ class _SplashScreenState extends State<SplashScreen>
     final size = MediaQuery.of(context).size;
     final shortestSide = size.shortestSide;
 
-    // Responsive sizing (cap logo size relative to width/height)
+    // Responsive sizing
     final logoSize = math.min(
       shortestSide * 0.35,
       math.min(size.width * 0.5, size.height * 0.35),
@@ -102,8 +79,8 @@ class _SplashScreenState extends State<SplashScreen>
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Image.asset(
-                    'assets/logo01.png',
+                  SvgPicture.asset(
+                    'assets/logo01.svg',
                     width: logoSize,
                     height: logoSize,
                     fit: BoxFit.contain,

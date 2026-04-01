@@ -12,6 +12,7 @@ class AppLimit {
   final DateTime createdAt;
   final int currentScrollUsed;
   final int currentTimeUsedMinutes;
+  final int currentTimeUsedSeconds;
   final bool isLocked;
   final DateTime? lockEndTime;
 
@@ -26,12 +27,18 @@ class AppLimit {
     DateTime? createdAt,
     this.currentScrollUsed = 0,
     this.currentTimeUsedMinutes = 0,
+    this.currentTimeUsedSeconds = 0,
     this.isLocked = false,
     this.lockEndTime,
   }) : createdAt = createdAt ?? DateTime.now();
 
   /// Total time limit in minutes
   int get totalTimeLimitMinutes => timeLimitHours * 60 + timeLimitMinutes;
+
+  /// Whether this config includes an active time limit
+  bool get isTimeLimitActive {
+    return totalTimeLimitMinutes > 0;
+  }
 
   /// Progress for scroll limit (0.0 to 1.0)
   double get scrollProgress {
@@ -41,8 +48,10 @@ class AppLimit {
 
   /// Progress for time limit (0.0 to 1.0)
   double get timeProgress {
-    if (totalTimeLimitMinutes <= 0) return 0.0;
-    return (currentTimeUsedMinutes / totalTimeLimitMinutes).clamp(0.0, 1.0);
+    if (!isTimeLimitActive) return 0.0;
+    if (totalTimeLimitMinutes <= 0) return 1.0;
+    return (currentTimeUsedSeconds / (totalTimeLimitMinutes * 60))
+        .clamp(0.0, 1.0);
   }
 
   /// Remaining scroll count
@@ -50,17 +59,19 @@ class AppLimit {
       (scrollLimit - currentScrollUsed).clamp(0, scrollLimit);
 
   /// Remaining time in minutes
-  int get remainingTimeMinutes =>
-      (totalTimeLimitMinutes - currentTimeUsedMinutes).clamp(
-        0,
-        totalTimeLimitMinutes,
-      );
+  int get remainingTimeMinutes {
+    if (!isTimeLimitActive) return 0;
+    if (totalTimeLimitMinutes <= 0) return 0;
+    return (totalTimeLimitMinutes - currentTimeUsedMinutes).clamp(
+      0,
+      totalTimeLimitMinutes,
+    );
+  }
 
   /// Whether the limit has been reached
   bool get isLimitReached {
-    if (hasScrollableApp && currentScrollUsed >= scrollLimit) return true;
-    if (totalTimeLimitMinutes > 0 &&
-        currentTimeUsedMinutes >= totalTimeLimitMinutes) {
+    if (scrollLimit > 0 && currentScrollUsed >= scrollLimit) return true;
+    if (isTimeLimitActive && currentTimeUsedMinutes >= totalTimeLimitMinutes) {
       return true;
     }
     return false;
@@ -70,6 +81,7 @@ class AppLimit {
   AppLimit copyWith({
     int? currentScrollUsed,
     int? currentTimeUsedMinutes,
+    int? currentTimeUsedSeconds,
     bool? isLocked,
     DateTime? lockEndTime,
   }) {
@@ -85,6 +97,8 @@ class AppLimit {
       currentScrollUsed: currentScrollUsed ?? this.currentScrollUsed,
       currentTimeUsedMinutes:
           currentTimeUsedMinutes ?? this.currentTimeUsedMinutes,
+      currentTimeUsedSeconds:
+          currentTimeUsedSeconds ?? this.currentTimeUsedSeconds,
       isLocked: isLocked ?? this.isLocked,
       lockEndTime: lockEndTime ?? this.lockEndTime,
     );
@@ -96,11 +110,13 @@ class AppLimit {
   /// Get time limit as formatted string
   String get timeLimitFormatted {
     if (timeLimitHours > 0 && timeLimitMinutes > 0) {
-      return '${timeLimitHours}h ${timeLimitMinutes}m';
+      return '${timeLimitHours}hr ${timeLimitMinutes}min';
     } else if (timeLimitHours > 0) {
-      return '${timeLimitHours}h';
+      return '${timeLimitHours}hr';
+    } else if (timeLimitMinutes > 0) {
+      return '${timeLimitMinutes}min';
     } else {
-      return '${timeLimitMinutes}m';
+      return '0 hr/0min';
     }
   }
 
@@ -117,6 +133,7 @@ class AppLimit {
       'createdAt': createdAt.toIso8601String(),
       'currentScrollUsed': currentScrollUsed,
       'currentTimeUsedMinutes': currentTimeUsedMinutes,
+      'currentTimeUsedSeconds': currentTimeUsedSeconds,
       'isLocked': isLocked,
       'lockEndTime': lockEndTime?.toIso8601String(),
     };
@@ -133,13 +150,24 @@ class AppLimit {
       scrollLimit: json['scrollLimit'] as int,
       timeLimitHours: json['timeLimitHours'] as int,
       timeLimitMinutes: json['timeLimitMinutes'] as int,
-      hasScrollableApp: json['hasScrollableApp'] as bool,
+      hasScrollableApp:
+          (json['hasScrollableApp'] as bool?) ??
+          (((json['scrollLimit'] as int?) ?? 0) > 0),
       createdAt: DateTime.parse(json['createdAt'] as String),
       currentScrollUsed: json['currentScrollUsed'] as int? ?? 0,
       currentTimeUsedMinutes: json['currentTimeUsedMinutes'] as int? ?? 0,
+      currentTimeUsedSeconds: json['currentTimeUsedSeconds'] as int? ??
+          ((json['currentTimeUsedMinutes'] as int? ?? 0) * 60),
       isLocked: json['isLocked'] as bool? ?? false,
       lockEndTime: json['lockEndTime'] != null
-          ? DateTime.parse(json['lockEndTime'] as String)
+          ? () {
+              final str = json['lockEndTime'] as String;
+              final parsed = DateTime.parse(str);
+              if (!parsed.isUtc && !str.endsWith('Z')) {
+                return DateTime.parse('${str}Z');
+              }
+              return parsed;
+            }()
           : null,
     );
   }

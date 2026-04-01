@@ -89,6 +89,17 @@ class MainActivity: FlutterActivity() {
                     val settings = getSettings()
                     result.success(settings)
                 }
+
+                "saveAppLimits" -> {
+                    val json = call.argument<String>("json")
+                    if (json != null) {
+                        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_MULTI_PROCESS)
+                        val success = prefs.edit().putString("flutter.saved_app_limits", json).commit()
+                        result.success(success)
+                    } else {
+                        result.error("INVALID_ARGS", "Missing json", null)
+                    }
+                }
                 
                 "openAccessibilitySettings" -> {
                     openAccessibilitySettings()
@@ -135,19 +146,19 @@ class MainActivity: FlutterActivity() {
     }
     
     private fun getCounter(appType: String): Int {
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_MULTI_PROCESS)
         val key = if (appType == "instagram") "flutter.INSTAGRAM_COUNT" else "flutter.YOUTUBE_COUNT"
         return prefs.getLong(key, 0L).toInt() // Flutter ints are Longs in prefs
     }
     
     private fun setLimit(appType: String, limit: Int) {
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_MULTI_PROCESS)
         val key = if (appType == "instagram") "flutter.INSTAGRAM_LIMIT" else "flutter.YOUTUBE_LIMIT"
         prefs.edit().putLong(key, limit.toLong()).apply()
     }
     
     private fun resetCounter(appType: String) {
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_MULTI_PROCESS)
         val key = if (appType == "instagram") "flutter.INSTAGRAM_COUNT" else "flutter.YOUTUBE_COUNT"
         prefs.edit().putLong(key, 0L).apply()
         
@@ -202,7 +213,7 @@ class MainActivity: FlutterActivity() {
     }
     
     private fun getSettings(): Map<String, Any> {
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_MULTI_PROCESS)
         return mapOf(
             "instagramLimit" to prefs.getLong("flutter.INSTAGRAM_LIMIT", 0L).toInt(),
             "youtubeLimit" to prefs.getLong("flutter.YOUTUBE_LIMIT", 0L).toInt(),

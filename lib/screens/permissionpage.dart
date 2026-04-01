@@ -4,7 +4,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:reel_tracker/providers/app_state_provider.dart';
 import '../services/method_channel_service.dart';
-import 'home_screen.dart';
 
 class Permissionpage extends StatefulWidget {
   const Permissionpage({super.key});
@@ -18,12 +17,13 @@ class _PermissionpageState extends State<Permissionpage>
   final MethodChannelService _methodChannelService = MethodChannelService();
   bool _accessibilityEnabled = false;
   bool _overlayEnabled = false;
+  bool _returningFromSettings = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _checkPermissions();
+    _checkPermissions(autoNavigate: false);
   }
 
   @override
@@ -34,42 +34,82 @@ class _PermissionpageState extends State<Permissionpage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      // Add a small delay to ensure settings fully close before checking
-      Future.delayed(const Duration(milliseconds: 500), () {
+    if (state == AppLifecycleState.resumed && _returningFromSettings) {
+      _returningFromSettings = false;
+      // Delay to ensure the OS settings screen fully closes and the permission
+      // is registered before we query it (accessibility can take a moment)
+      Future.delayed(const Duration(milliseconds: 800), () {
         if (mounted) {
-          _checkPermissions();
+          _checkPermissions(autoNavigate: true);
         }
       });
     }
   }
 
-  Future<void> _checkPermissions() async {
-    final accessibilityEnabled = await _methodChannelService
-        .isAccessibilityServiceEnabled();
-    final overlayEnabled = await _methodChannelService.hasOverlayPermission();
+  Future<void> _checkPermissions({bool autoNavigate = false}) async {
+    final provider = context.read<AppStateProvider>();
+    await provider.checkPermissions();
+    if (!mounted) return;
+
     setState(() {
-      _accessibilityEnabled = accessibilityEnabled;
-      _overlayEnabled = overlayEnabled;
+      _accessibilityEnabled = provider.isAccessibilityEnabled;
+      _overlayEnabled = provider.hasOverlayPermission;
     });
 
-    // Auto-navigate to home when both permissions are granted
-    if (accessibilityEnabled && overlayEnabled && mounted) {
-      context.read<AppStateProvider>().markOnboardingComplete();
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const HomeScreen()),
-      );
+    // Only auto-navigate when explicitly returning from settings
+    if (autoNavigate && _accessibilityEnabled && _overlayEnabled && mounted) {
+      await provider.markOnboardingComplete();
+      if (mounted) {
+        Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
+      }
     }
   }
 
-  void _onGetStarted() {
-    if (_accessibilityEnabled && _overlayEnabled) {
-      context.read<AppStateProvider>().markOnboardingComplete();
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const HomeScreen()),
-      );
+  Future<void> _showAccessibilityDisclosure() async {
+    final bool? result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text("Accessibility Service Required"),
+          content: const Text(
+            "To count reels and shorts accurately, Set Limit needs the Accessibility Service permission "
+            "to detect scroll actions inside supported apps like Instagram and YouTube.\n\n"
+            "By clicking 'Accept', you agree to grant this permission so we can track and limit your short-form video consumption.\n"
+            "We do not collect or share any of your personal or sensitive data.",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text("Decline"),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text("Accept"),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (result == true) {
+      _returningFromSettings = true;
+      _methodChannelService.openAccessibilitySettings();
+    }
+  }
+
+  Future<void> _onGetStarted() async {
+    // Re-read from provider to get the freshest state
+    final provider = context.read<AppStateProvider>();
+    await provider.checkPermissions();
+    if (!mounted) return;
+    final canProceed =
+        provider.isAccessibilityEnabled && provider.hasOverlayPermission;
+    if (canProceed) {
+      await provider.markOnboardingComplete();
+      if (mounted) {
+        Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
+      }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -193,14 +233,26 @@ class _PermissionpageState extends State<Permissionpage>
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-                              Switch(
-                                value: _accessibilityEnabled,
-                                onChanged: (bool value) {
-                                  _methodChannelService
-                                      .openAccessibilitySettings();
-                                },
-                                activeTrackColor: const Color(0xff263A96),
-                              ),
+                              if (_accessibilityEnabled)
+                                const Icon(
+                                  Icons.check_circle,
+                                  color: Colors.green,
+                                  size: 30,
+                                )
+                              else
+                                ElevatedButton(
+                                  onPressed: _showAccessibilityDisclosure,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xff263A96),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  child: Text(
+                                    "Grant",
+                                    style: GoogleFonts.roboto(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                           // Overlay permission toggle
@@ -215,13 +267,29 @@ class _PermissionpageState extends State<Permissionpage>
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-                              Switch(
-                                value: _overlayEnabled,
-                                onChanged: (bool value) {
-                                  _methodChannelService.openOverlaySettings();
-                                },
-                                activeTrackColor: const Color(0xff263A96),
-                              ),
+                              if (_overlayEnabled)
+                                const Icon(
+                                  Icons.check_circle,
+                                  color: Colors.green,
+                                  size: 30,
+                                )
+                              else
+                                ElevatedButton(
+                                  onPressed: () {
+                                    _returningFromSettings = true;
+                                    _methodChannelService.openOverlaySettings();
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xff263A96),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  child: Text(
+                                    "Grant",
+                                    style: GoogleFonts.roboto(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                           const Spacer(),

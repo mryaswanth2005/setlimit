@@ -135,11 +135,12 @@ class OnboardingScreen3 extends StatelessWidget {
                                       .read<AppStateProvider>()
                                       .markOnboardingComplete();
                                   if (context.mounted) {
-                                    Navigator.pushReplacement(
+                                    Navigator.pushAndRemoveUntil(
                                       context,
                                       MaterialPageRoute(
-                                        builder: (context) => Permissionpage(),
+                                        builder: (context) => const Permissionpage(),
                                       ),
+                                      (route) => false,
                                     );
                                   }
                                 },
