@@ -45,6 +45,10 @@ class ReelAccessibilityService : AccessibilityService() {
     private val SCROLL_COUNT_DEBOUNCE_MS = 500L
     private val perAppLastScrollX = mutableMapOf<String, Int>()
     private val perAppLastScrollY = mutableMapOf<String, Int>()
+
+    // Ignore scroll events fired immediately after an app gains focus (app startup / feed load)
+    private val SCROLL_IGNORE_ON_FOCUS_MS = 300L
+    private val perAppFocusTime = mutableMapOf<String, Long>()
     
     // Notification
     private val UNLOCK_CHANNEL_ID = "setlimit_unlock_notifications"
@@ -174,6 +178,8 @@ class ReelAccessibilityService : AccessibilityService() {
                     }
                     currentForegroundApp = rootPkg
                     appStartTimeMillis = if (isScreenOn) System.currentTimeMillis() else 0L
+                    // Record focus time so startup scroll events are ignored
+                    perAppFocusTime[rootPkg] = System.currentTimeMillis()
                 }
 
                 val pkg = currentForegroundApp
@@ -256,6 +262,8 @@ class ReelAccessibilityService : AccessibilityService() {
                     }
                     currentForegroundApp = packageName
                     appStartTimeMillis = if (isScreenOn) System.currentTimeMillis() else 0L
+                    // Record focus time so we can ignore startup scroll events
+                    perAppFocusTime[packageName] = System.currentTimeMillis()
                     
                     if (packageName != "com.setlimit.app" && packageName != "com.android.launcher" && packageName != "com.android.systemui") {
                         updateDynamicLimits(packageName, 0, 0)
@@ -326,6 +334,13 @@ class ReelAccessibilityService : AccessibilityService() {
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                // Skip scroll events fired right after the app gains focus – these are
+                // programmatic (feed loading/positioning) and NOT caused by the user.
+                val focusTime = perAppFocusTime[packageName] ?: 0L
+                if (currentTime - focusTime < SCROLL_IGNORE_ON_FOCUS_MS) {
+                    Log.d(TAG, "Ignoring startup scroll for $packageName (${currentTime - focusTime}ms after focus)")
+                    return
+                }
                 val scrollX = event.scrollX
                 val scrollY = event.scrollY
                 val lastX = perAppLastScrollX[packageName] ?: 0
