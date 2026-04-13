@@ -20,16 +20,146 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.rewarded.RewardedAd
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 
 class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.setlimit.app/main"
     private lateinit var methodChannel: MethodChannel
+    private var rewardedAd: RewardedAd? = null
+    private val TAG = "MainActivity"
+    private var isShowingAd = false
     
     companion object {
         var methodChannelInstance: MethodChannel? = null
     }
 
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        // Check if we're showing an ad before calling super
+        isShowingAd = intent?.getBooleanExtra("showRewardedAd", false) ?: false
+        if (isShowingAd) {
+            // Set a black background for the ad
+            window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
+        }
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        checkIntentForLockScreen()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkIntentForLockScreen()
+    }
+
+    private fun checkIntentForLockScreen() {
+        val showRewardedAd = intent?.getBooleanExtra("showRewardedAd", false) ?: false
+        if (showRewardedAd) {
+            val adUnitId = intent?.getStringExtra("adUnitId") ?: "ca-app-pub-7909975883490602/1335387727"
+            displayRewardedAd(adUnitId)
+            intent?.removeExtra("showRewardedAd")
+            intent?.removeExtra("adUnitId")
+            return
+        }
+        
+        val showLockScreen = intent?.getBooleanExtra("showLockScreen", false) ?: false
+        if (showLockScreen) {
+            methodChannelInstance?.invokeMethod("openLockScreen", "")
+            intent?.removeExtra("showLockScreen")
+            return
+        }
+        
+        val goToSetLimit = intent?.getBooleanExtra("goToSetLimit", false) ?: false
+        if (goToSetLimit) {
+            methodChannelInstance?.invokeMethod("goToSetLimit", null)
+            intent?.removeExtra("goToSetLimit")
+            return
+        }
+        
+        val openLockScreenFor = intent?.getStringExtra("openLockScreenFor")
+        if (openLockScreenFor != null) {
+            methodChannelInstance?.invokeMethod("openLockScreen", openLockScreenFor)
+            intent?.removeExtra("openLockScreenFor")
+        }
+    }
+    
+    private fun displayRewardedAd(adUnitId: String) {
+        Log.d(TAG, "Loading rewarded ad...")
+        val adRequest = AdRequest.Builder().build()
+        
+        RewardedAd.load(this, adUnitId, adRequest, object : RewardedAdLoadCallback() {
+            override fun onAdFailedToLoad(adError: LoadAdError) {
+                Log.e(TAG, "Failed to load rewarded ad: ${adError.message}")
+                rewardedAd = null
+                runOnUiThread {
+                    android.widget.Toast.makeText(this@MainActivity, "Ad failed to load", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                val resetIntent = Intent(this@MainActivity, OverlayService::class.java)
+                resetIntent.action = "RESET_AD_BUTTON"
+                startService(resetIntent)
+                finish()
+            }
+
+            override fun onAdLoaded(ad: RewardedAd) {
+                Log.d(TAG, "Rewarded ad loaded successfully")
+                rewardedAd = ad
+                
+                rewardedAd?.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
+                    override fun onAdShowedFullScreenContent() {
+                        Log.d(TAG, "Ad shown")
+                        val intent = Intent(this@MainActivity, OverlayService::class.java)
+                        intent.action = "HIDE_LOCK_SCREEN"
+                        startService(intent)
+                    }
+
+                    override fun onAdDismissedFullScreenContent() {
+                        Log.d(TAG, "Ad dismissed")
+                        rewardedAd = null
+                        // Send signal to overlay service to unlock
+                        val intent = Intent(this@MainActivity, OverlayService::class.java)
+                        intent.action = "UNLOCK_AFTER_AD"
+                        startService(intent)
+                        finish()
+                    }
+
+                    override fun onAdFailedToShowFullScreenContent(adError: com.google.android.gms.ads.AdError) {
+                        Log.e(TAG, "Ad failed to show: ${adError.message}")
+                        rewardedAd = null
+                        // Send unlock signal anyway or just hide ad? It might be better to just reset button.
+                        val resetIntent = Intent(this@MainActivity, OverlayService::class.java)
+                        resetIntent.action = "RESET_AD_BUTTON"
+                        startService(resetIntent)
+                        finish()
+                    }
+
+                    override fun onAdClicked() {
+                        Log.d(TAG, "Ad clicked")
+                    }
+
+                    override fun onAdImpression() {
+                        Log.d(TAG, "Ad impression")
+                    }
+                }
+                
+                rewardedAd?.show(this@MainActivity) { rewardItem ->
+                    Log.d(TAG, "User earned reward")
+                }
+            }
+        })
+    }
+
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
+        // Don't initialize Flutter if we're only showing an ad
+        if (isShowingAd) {
+            Log.d(TAG, "Skipping Flutter initialization for ad display")
+            return
+        }
+        
         super.configureFlutterEngine(flutterEngine)
         
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)

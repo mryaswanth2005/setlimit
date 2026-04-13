@@ -5,12 +5,17 @@ import 'package:reel_tracker/providers/app_state_provider.dart';
 import 'package:reel_tracker/screens/home_screen.dart';
 import 'package:reel_tracker/screens/splash_screen.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:reel_tracker/screens/lock_screen_wrapper.dart';
 import 'package:reel_tracker/screens/permissionpage.dart';
 import 'package:reel_tracker/screens/onboarding_screen01.dart';
+import 'package:reel_tracker/screens/set_app_limit_screen.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:reel_tracker/services/method_channel_service.dart';
 
-void main() {
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await MobileAds.instance.initialize();
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -43,7 +48,18 @@ class MyApp extends StatelessWidget {
       create: (_) => AppStateProvider()..initialize(),
       child: Consumer<AppStateProvider>(
         builder: (context, provider, child) {
+          // Listen to openLockScreen intent from native service
+          MethodChannelService.onOpenLockScreen = (String appName) {
+            navigatorKey.currentState?.pushNamed('/lock_screen');
+          };
+
+          // Listen to goToSetLimit intent from native service
+          MethodChannelService.onGoToSetLimit = () {
+            navigatorKey.currentState?.pushNamed('/set_limit');
+          };
+
           return MaterialApp(
+            navigatorKey: navigatorKey,
             title: 'Set Limits',
             debugShowCheckedModeBanner: false,
             theme: ThemeData(
@@ -66,7 +82,7 @@ class MyApp extends StatelessWidget {
                             : const Permissionpage())),
             routes: {
               '/home': (context) => const HomeScreen(),
-              '/lock_screen': (context) => const LockScreenWrapper(),
+              '/set_limit': (context) => const SetAppLimitScreen(),
             },
           );
         },

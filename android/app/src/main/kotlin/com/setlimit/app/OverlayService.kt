@@ -34,6 +34,7 @@ class OverlayService : Service() {
     private val CHANNEL_ID = "reel_tracker_overlay"
     private val NOTIFICATION_ID = 1
     private var currentAppType: String = "instagram"
+    private var lockedAppPackage: String? = null  // Track which app is locked
     private var counterBubbleParams: WindowManager.LayoutParams? = null
     
     // Countdown Ticker variables
@@ -64,6 +65,31 @@ class OverlayService : Service() {
             }
             "HIDE_LOCK_SCREEN" -> {
                 hideLockScreen()
+            }
+            "UNLOCK_AFTER_AD" -> {
+                Log.d(TAG, "Unlocking after ad watched")
+                hideLockScreen()
+                // Clear the lock from saved limits
+                if (!lockedAppPackage.isNullOrEmpty()) {
+                    clearLockForApp(lockedAppPackage!!)
+                    // Restore the locked app to foreground
+                    restoreLockedApp()
+                }
+            }
+            "RESET_AD_BUTTON" -> {
+                // If ad failed to load, revert button
+                lockView?.let { view ->
+                    try {
+                        val buttonContainer = (view as android.widget.LinearLayout).getChildAt(view.childCount - 1) as android.widget.LinearLayout
+                        val button = buttonContainer.getChildAt(0) as TextView
+                        if (button.text.toString().contains("Loading")) {
+                            button.text = "Watch Ad to Unlock \uD83C\uDFAC"
+                            button.isEnabled = true
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to reset ad button: ${e.message}")
+                    }
+                }
             }
             "SHOW_COUNTER_BUBBLE" -> {
                 val appType = intent.getStringExtra("appType") ?: "instagram"
@@ -270,6 +296,9 @@ class OverlayService : Service() {
         // Never show lock screen for our own app
         if (appType == "com.setlimit.app") return
         
+        // Store the locked app package for later restoration
+        lockedAppPackage = appType
+        
         if (lockView != null) {
             Log.d(TAG, "Lock screen already showing, skipping recreation")
             return
@@ -324,33 +353,45 @@ class OverlayService : Service() {
     }
     
     private fun updateBubbleCounter() {
-        val prefs = getFlutterPrefs()
-        val instagramCount = prefs.getLong("flutter.INSTAGRAM_COUNT", 0L).toInt()
-        val youtubeCount = prefs.getLong("flutter.YOUTUBE_COUNT", 0L).toInt()
-        val total = instagramCount + youtubeCount
-        
-        // Update text safely
-        val view = bubbleView
-        if (view is TextView) {
-            view.text = total.toString()
-            
-            // Change color based on limit (simple heuristic for now)
-            // Ideally we get limits too, but let's keep it simple
-            if (total > 100) {
-                 view.setBackgroundColor(Color.RED)
-            } else if (total > 80) {
-                 view.setBackgroundColor(Color.parseColor("#FF9800")) // Orange
-            } else {
-                 view.setBackgroundColor(Color.parseColor("#9C27B0")) // Purple
+        // Read SharedPreferences less frequently on background thread
+        Thread {
+            try {
+                val prefs = getFlutterPrefs()
+                val instagramCount = prefs.getLong("flutter.INSTAGRAM_COUNT", 0L).toInt()
+                val youtubeCount = prefs.getLong("flutter.YOUTUBE_COUNT", 0L).toInt()
+                val total = instagramCount + youtubeCount
+                
+                // Update UI on main thread
+                bubbleView?.post {
+                    if (bubbleView != null) {
+                        val view = bubbleView
+                        if (view is TextView) {
+                            // Only update if value changed
+                            if (view.text.toString() != total.toString()) {
+                                view.text = total.toString()
+                                
+                                // Change color based on limit
+                                val bgColor = when {
+                                    total > 100 -> Color.RED
+                                    total > 80 -> Color.parseColor("#FF9800")
+                                    else -> Color.parseColor("#9C27B0")
+                                }
+                                view.setBackgroundColor(bgColor)
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error updating bubble counter: ${e.message}")
             }
-        }
+        }.start()
         
-        // Update periodically
+        // Update less frequently (every 5 seconds instead of 1)
         bubbleView?.postDelayed({
             if (bubbleView != null) {
                 updateBubbleCounter()
             }
-        }, 1000)
+        }, 5000)
     }
     
     private fun createLockView(appType: String): View {
@@ -613,35 +654,79 @@ class OverlayService : Service() {
             )
         })
 
-        // "Go to SetLimit" button
+        // Button container for both buttons
+        val buttonContainer = android.widget.LinearLayout(this)
+        buttonContainer.orientation = android.widget.LinearLayout.VERTICAL
+        buttonContainer.layoutParams = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        
+        // "Watch Ad to Unlock" button
         val button = TextView(this)
-        button.text = "Go to SetLimit"
-        button.textSize = 16f
+        button.text = "Watch Ad to Unlock \uD83C\uDFAC"
+        button.textSize = 18f
         button.setTextColor(Color.WHITE)
         button.gravity = Gravity.CENTER
         button.setTypeface(null, android.graphics.Typeface.BOLD)
-        button.setPadding(dp(32), dp(14), dp(32), dp(14))
+        button.setPadding(dp(32), dp(16), dp(32), dp(16))
         val btnBg = android.graphics.drawable.GradientDrawable()
-        btnBg.setColor(Color.parseColor("#3B4CC9"))
+        btnBg.setColor(Color.parseColor("#E53935")) // Red color for visibility
         btnBg.cornerRadius = dp(12).toFloat()
         button.background = btnBg
         val btnParams = android.widget.LinearLayout.LayoutParams(
-            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
             android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        btnParams.gravity = Gravity.CENTER
+        btnParams.setMargins(dp(20), 0, dp(20), 0)
         button.layoutParams = btnParams
         button.isClickable = true
         button.isFocusable = true
         button.setOnClickListener {
-            val intent = packageManager.getLaunchIntentForPackage("com.setlimit.app")
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                startActivity(intent)
-                hideLockScreen()
-            }
+            Log.d(TAG, "Watch Ad button clicked")
+            button.text = "Loading Ad... ⏳"
+            button.isEnabled = false
+            showRewardedAd()
         }
-        root.addView(button)
+        buttonContainer.addView(button)
+        
+        // Spacer between buttons
+        buttonContainer.addView(View(this).also {
+            it.layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(12)
+            )
+        })
+        
+        // "Go to Set Limit" button
+        val setLimitButton = TextView(this)
+        setLimitButton.text = "Open App \u2699\uFE0F"
+        setLimitButton.textSize = 18f
+        setLimitButton.setTextColor(Color.WHITE)
+        setLimitButton.gravity = Gravity.CENTER
+        setLimitButton.setTypeface(null, android.graphics.Typeface.BOLD)
+        setLimitButton.setPadding(dp(32), dp(16), dp(32), dp(16))
+        val setLimitBg = android.graphics.drawable.GradientDrawable()
+        setLimitBg.setColor(Color.parseColor("#1976D2")) // Blue color
+        setLimitBg.cornerRadius = dp(12).toFloat()
+        setLimitButton.background = setLimitBg
+        val setLimitParams = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        setLimitParams.setMargins(dp(20), 0, dp(20), 0)
+        setLimitButton.layoutParams = setLimitParams
+        setLimitButton.isClickable = true
+        setLimitButton.isFocusable = true
+        setLimitButton.setOnClickListener {
+            Log.d(TAG, "Open App button clicked")
+            hideLockScreen()
+            val intent = Intent(this, MainActivity::class.java)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+        }
+        buttonContainer.addView(setLimitButton)
+        
+        root.addView(buttonContainer)
 
         // Make the root clickable but don't navigate (prevents passing taps through)
         root.isClickable = false
@@ -691,6 +776,82 @@ class OverlayService : Service() {
         countdownHandler.removeCallbacks(countdownRunnable)
         countdownTextView = null
         lockEndDate = null
+    }
+    
+    private fun restoreLockedApp() {
+        if (lockedAppPackage.isNullOrEmpty()) return
+        
+        Log.d(TAG, "Restoring locked app: $lockedAppPackage")
+        try {
+            val launchIntent = packageManager?.getLaunchIntentForPackage(lockedAppPackage!!)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                startActivity(launchIntent)
+            } else {
+                Log.w(TAG, "Could not find launch intent for package: $lockedAppPackage")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error restoring locked app: ${e.message}", e)
+        }
+    }
+    
+    private fun clearLockForApp(packageName: String) {
+        Log.d(TAG, "Clearing lock for app: $packageName")
+        // Run on background thread to avoid blocking main thread
+        Thread {
+            try {
+                val prefs = getFlutterPrefs()
+                val jsonStr = prefs.getString("flutter.saved_app_limits", "[]") ?: "[]"
+                val array = org.json.JSONArray(jsonStr)
+                
+                var updated = false
+                for (i in 0 until array.length()) {
+                    val limitObj = array.getJSONObject(i)
+                    val apps = limitObj.getJSONArray("apps")
+                    
+                    // Check if this limit matches the package
+                    for (j in 0 until apps.length()) {
+                        val app = apps.getJSONObject(j)
+                        if (app.optString("packageName", "") == packageName) {
+                            limitObj.put("isLocked", false)
+                            limitObj.remove("lockEndTime")
+                            limitObj.put("currentScrollUsed", 0)
+                            limitObj.put("currentTimeUsedMinutes", 0)
+                            limitObj.put("currentTimeUsedSeconds", 0)
+                            
+                            val limitId = limitObj.optString("id", "")
+                            if (limitId.isNotEmpty()) {
+                                prefs.edit().remove("flutter.LIMIT_MILLIS_$limitId").apply()
+                            }
+                            Log.d(TAG, "Cleared lock and successfully reset tracking counts for $packageName")
+                            updated = true
+                            break
+                        }
+                    }
+                    if (updated) break
+                }
+                
+                // Save updated limits back to SharedPreferences on background thread
+                if (updated) {
+                    prefs.edit().putString("flutter.saved_app_limits", array.toString()).commit()
+                    Log.d(TAG, "Updated saved_app_limits in SharedPreferences")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error clearing lock: ${e.message}", e)
+            }
+        }.start()
+    }
+    
+    private fun showRewardedAd() {
+        Log.d(TAG, "Attempting to show rewarded ad...")
+        
+        // Launch MainActivity to handle ad loading and display
+        // (Ads must be loaded from Activity context, not Service context)
+        val intent = Intent(this@OverlayService, MainActivity::class.java)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.putExtra("showRewardedAd", true)
+        intent.putExtra("adUnitId", "ca-app-pub-7909975883490602/1335387727")
+        startActivity(intent)
     }
     
     private fun updateCountdownText() {

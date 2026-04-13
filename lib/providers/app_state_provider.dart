@@ -594,6 +594,57 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Unlock app limit after watching an ad
+  Future<void> unlockAppWithAd(AppLimit? limit, String appName) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('HISTORY_PENDING_AD_UNLOCK', true);
+
+      if (limit != null) {
+        final index = _savedLimits.indexWhere((l) => l.id == limit.id);
+        if (index != -1) {
+          _savedLimits[index] = AppLimit(
+            id: limit.id,
+            apps: limit.apps,
+            hasScrollableApp: limit.hasScrollableApp,
+            scrollLimit: limit.scrollLimit,
+            timeLimitHours: limit.timeLimitHours,
+            timeLimitMinutes: limit.timeLimitMinutes,
+            currentScrollUsed: 0,
+            currentTimeUsedMinutes: 0,
+            currentTimeUsedSeconds: 0,
+            lockTime: limit.lockTime,
+            isLocked: false,
+            lockEndTime: null,
+            createdAt: limit.createdAt,
+          );
+
+          await _persistSavedLimits();
+
+          for (final app in limit.apps) {
+            final pkg = app['packageName'];
+            if (pkg == 'com.instagram.android') {
+              await resetCounter('instagram');
+            } else if (pkg == 'com.google.android.youtube') {
+              await resetCounter('youtube');
+            }
+          }
+        }
+      } else {
+        if (appName.toLowerCase().contains('instagram')) {
+          await resetCounter('instagram');
+        } else if (appName.toLowerCase().contains('youtube')) {
+          await resetCounter('youtube');
+        }
+      }
+
+      // Attempt to immediately sync changes to native bounds
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Error unlocking app with ad: $e');
+    }
+  }
+
   /// Parse lock duration string to Duration
   Duration _parseLockDuration(String lockTime) {
     switch (lockTime) {

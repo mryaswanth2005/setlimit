@@ -15,6 +15,8 @@ class AppLimit {
   final int currentTimeUsedSeconds;
   final bool isLocked;
   final DateTime? lockEndTime;
+  final DateTime? gracePeriodEndTime;
+  final int? gracePeriodScrollEnd;
 
   AppLimit({
     required this.id,
@@ -30,6 +32,8 @@ class AppLimit {
     this.currentTimeUsedSeconds = 0,
     this.isLocked = false,
     this.lockEndTime,
+    this.gracePeriodEndTime,
+    this.gracePeriodScrollEnd,
   }) : createdAt = createdAt ?? DateTime.now();
 
   /// Total time limit in minutes
@@ -101,6 +105,8 @@ class AppLimit {
           currentTimeUsedSeconds ?? this.currentTimeUsedSeconds,
       isLocked: isLocked ?? this.isLocked,
       lockEndTime: lockEndTime ?? this.lockEndTime,
+      gracePeriodEndTime: gracePeriodEndTime ?? this.gracePeriodEndTime,
+      gracePeriodScrollEnd: gracePeriodScrollEnd ?? this.gracePeriodScrollEnd,
     );
   }
 
@@ -135,7 +141,9 @@ class AppLimit {
       'currentTimeUsedMinutes': currentTimeUsedMinutes,
       'currentTimeUsedSeconds': currentTimeUsedSeconds,
       'isLocked': isLocked,
-      'lockEndTime': lockEndTime?.toIso8601String(),
+      if (lockEndTime != null) 'lockEndTime': lockEndTime?.toIso8601String(),
+      if (gracePeriodEndTime != null) 'gracePeriodEndTime': gracePeriodEndTime?.toIso8601String(),
+      if (gracePeriodScrollEnd != null) 'gracePeriodScrollEnd': gracePeriodScrollEnd,
     };
   }
 
@@ -159,7 +167,7 @@ class AppLimit {
       currentTimeUsedSeconds: json['currentTimeUsedSeconds'] as int? ??
           ((json['currentTimeUsedMinutes'] as int? ?? 0) * 60),
       isLocked: json['isLocked'] as bool? ?? false,
-      lockEndTime: json['lockEndTime'] != null
+      lockEndTime: (json['lockEndTime'] != null && json['lockEndTime'].toString().isNotEmpty)
           ? () {
               final str = json['lockEndTime'] as String;
               final parsed = DateTime.parse(str);
@@ -169,6 +177,17 @@ class AppLimit {
               return parsed;
             }()
           : null,
+      gracePeriodEndTime: (json['gracePeriodEndTime'] != null && json['gracePeriodEndTime'].toString().isNotEmpty)
+          ? () {
+              final str = json['gracePeriodEndTime'] as String;
+              final parsed = DateTime.parse(str);
+              if (!parsed.isUtc && !str.endsWith('Z')) {
+                return DateTime.parse('${str}Z');
+              }
+              return parsed;
+            }()
+          : null,
+      gracePeriodScrollEnd: json['gracePeriodScrollEnd'] as int?,
     );
   }
 

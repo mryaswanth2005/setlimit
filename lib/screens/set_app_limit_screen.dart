@@ -481,7 +481,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                       },
                       style: OutlinedButton.styleFrom(
                         side: const BorderSide(
-                          color: Color(0xFFE947A6),
+                          color: Color(0xFFE84C4F),
                           width: 2,
                         ),
                         shape: RoundedRectangleBorder(
@@ -492,7 +492,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                       child: const Text(
                         'Reset',
                         style: TextStyle(
-                          color: Color(0xFFE947A6),
+                          color: Color(0xFFE84C4F),
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
                         ),
@@ -655,7 +655,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
     }
 
     final hasScrollable = _hasScrollableAppSelected();
-    
+
     // Validate time limit for non-scrollable apps OR when editing time limit
     if (!hasScrollable || !editingScrollLimit) {
       if (timeLimitHours == 0 && timeLimitMinutes == 0) {
@@ -686,12 +686,16 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
       }
     }
 
-    final effectiveScrollLimit = hasScrollable 
-        ? (editingScrollLimit ? scrollLimitCount : 0) 
+    final effectiveScrollLimit = hasScrollable
+        ? (editingScrollLimit ? scrollLimitCount : 0)
         : 0;
-        
-    final effectiveHours = (!hasScrollable || !editingScrollLimit) ? timeLimitHours : 0;
-    final effectiveMinutes = (!hasScrollable || !editingScrollLimit) ? timeLimitMinutes : 0;
+
+    final effectiveHours = (!hasScrollable || !editingScrollLimit)
+        ? timeLimitHours
+        : 0;
+    final effectiveMinutes = (!hasScrollable || !editingScrollLimit)
+        ? timeLimitMinutes
+        : 0;
 
     // Create AppLimit and save to provider
     final appLimit = AppLimit(

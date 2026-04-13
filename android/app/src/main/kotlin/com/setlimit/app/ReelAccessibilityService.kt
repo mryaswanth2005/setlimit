@@ -460,11 +460,9 @@ class ReelAccessibilityService : AccessibilityService() {
                 }
                 
                 if (modified) {
-                    val success = prefs.edit().putString("flutter.saved_app_limits", array.toString()).commit()
-                    if (success) {
-                        mainHandler.post {
-                            MainActivity.methodChannelInstance?.invokeMethod("onLimitsUpdated", null)
-                        }
+                    prefs.edit().putString("flutter.saved_app_limits", array.toString()).apply()
+                    mainHandler.post {
+                        MainActivity.methodChannelInstance?.invokeMethod("onLimitsUpdated", null)
                     }
                 }
             } catch (e: Exception) {
@@ -680,23 +678,17 @@ class ReelAccessibilityService : AccessibilityService() {
 
             if (modified) {
                 val updatedJson = array.toString()
-                // Use commit() instead of apply() for immediate, synchronous write
-                // This ensures Flutter can read the updated values right away
-                val success = prefs.edit().putString("flutter.saved_app_limits", updatedJson).commit()
-                if (success) {
-                    Log.d(TAG, "✓ Updated saved_app_limits in SharedPreferences (immediate)")
+                prefs.edit().putString("flutter.saved_app_limits", updatedJson).apply()
+                Log.d(TAG, "✓ Updated saved_app_limits in SharedPreferences (async)")
+                
+                mainHandler.post {
+                    MainActivity.methodChannelInstance?.invokeMethod("onLimitsUpdated", null)
                     
-                    mainHandler.post {
-                        MainActivity.methodChannelInstance?.invokeMethod("onLimitsUpdated", null)
-                        
-                        for (pkg in appsReachedLimit) {
-                            MainActivity.methodChannelInstance?.invokeMethod("onLimitReached", mapOf(
-                                "appType" to pkg
-                            ))
-                        }
+                    for (pkg in appsReachedLimit) {
+                        MainActivity.methodChannelInstance?.invokeMethod("onLimitReached", mapOf(
+                            "appType" to pkg
+                        ))
                     }
-                } else {
-                    Log.e(TAG, "✗ Failed to update saved_app_limits")
                 }
             }
         } catch (e: Exception) {

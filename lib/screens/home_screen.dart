@@ -73,7 +73,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 onTap: () {
                   Navigator.pop(context); // Close drawer
-                 
                 },
               ),
               ListTile(
@@ -93,7 +92,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 onTap: () {
                   Navigator.pop(context); // Close drawer
-                 
                 },
               ),
             ],

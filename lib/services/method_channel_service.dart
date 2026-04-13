@@ -17,6 +17,12 @@ class MethodChannelService {
   /// Callback for general limits updates
   static Function()? onLimitsUpdated;
 
+  /// Callback for opening lock screen
+  static Function(String appName)? onOpenLockScreen;
+
+  /// Callback for navigating to set limit screen
+  static Function()? onGoToSetLimit;
+
   /// Initialize the method channel and set up listeners
   static void initialize() {
     _platform.setMethodCallHandler(_handleMethod);
@@ -42,6 +48,15 @@ class MethodChannelService {
 
       case 'onLimitsUpdated':
         onLimitsUpdated?.call();
+        break;
+
+      case 'openLockScreen':
+        final String appName = call.arguments as String;
+        onOpenLockScreen?.call(appName);
+        break;
+
+      case 'goToSetLimit':
+        onGoToSetLimit?.call();
         break;
 
       default:
