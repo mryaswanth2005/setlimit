@@ -402,10 +402,10 @@ class _AppLimitCardState extends State<_AppLimitCard> {
     final limit = widget.limit;
     final bool showTimeProgress =
         limit.totalTimeLimitMinutes > 0 ||
-        (!limit.hasScrollableApp && limit.totalTimeLimitMinutes == 0);
+        (limit.scrollLimit == 0 && limit.totalTimeLimitMinutes == 0);
     final bool showTimeBadge =
         limit.totalTimeLimitMinutes > 0 ||
-        (!limit.hasScrollableApp && limit.totalTimeLimitMinutes == 0);
+        (limit.scrollLimit == 0 && limit.totalTimeLimitMinutes == 0);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -567,7 +567,7 @@ class _AppLimitCardState extends State<_AppLimitCard> {
               ),
               const SizedBox(height: 8),
             ],
-            if (limit.hasScrollableApp && limit.scrollLimit > 0) ...[
+            if (limit.scrollLimit > 0) ...[
               _UsageProgressBar(
                 label: 'Scrolls',
                 current: limit.currentScrollUsed,
@@ -600,8 +600,8 @@ class _AppLimitCardState extends State<_AppLimitCard> {
                     value: limit.timeLimitFormatted,
                   ),
                 ],
-                // Scroll limit - only show if scrollable app and non-zero scroll limit
-                if (limit.hasScrollableApp && limit.scrollLimit > 0) ...[
+                // Scroll limit - only show if non-zero scroll limit
+                if (limit.scrollLimit > 0) ...[
                   const SizedBox(width: 10),
                   _LimitBadge(
                     icon: Icons.swipe_vertical,

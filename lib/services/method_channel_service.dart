@@ -6,7 +6,7 @@ class MethodChannelService {
   static const MethodChannel _platform = MethodChannel('com.setlimit.app/main');
 
   /// Callback for counter updates from native side
-  static Function(String appType, int count)? onCounterUpdated;
+  static Function(String appType, String? packageName, int count)? onCounterUpdated;
 
   /// Callback for limit reached events
   static Function(String appType)? onLimitReached;
@@ -33,21 +33,22 @@ class MethodChannelService {
     switch (call.method) {
       case 'onCounterUpdated':
         final String appType = call.arguments['appType'];
+        final String? packageName = call.arguments['packageName'];
         final int count = call.arguments['count'];
-        onCounterUpdated?.call(appType, count);
+        await onCounterUpdated?.call(appType, packageName, count);
         break;
 
       case 'onLimitReached':
         final String appType = call.arguments['appType'];
-        onLimitReached?.call(appType);
+        await onLimitReached?.call(appType);
         break;
 
       case 'onMidnightReset':
-        onMidnightReset?.call();
+        await onMidnightReset?.call();
         break;
 
       case 'onLimitsUpdated':
-        onLimitsUpdated?.call();
+        await onLimitsUpdated?.call();
         break;
 
       case 'openLockScreen':

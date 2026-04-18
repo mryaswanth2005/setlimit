@@ -26,6 +26,57 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
   // Debounce timer to prevent multiple rapid taps
   DateTime _lastTapTime = DateTime(2000);
 
+  // ===== Performance Optimizations: Static/Const Decorations =====
+  static const _primaryColor = Color(0xFF263A96);
+  static const _accentColor = Color(0xFFE84C4F);
+  static const _borderGrey = Color(0xFFD0D0D0);
+  static const _textStyle13 = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
+    color: _primaryColor,
+  );
+  static const _textStyle13Bold = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.bold,
+    color: Colors.black,
+  );
+  static const _textStyle10 = TextStyle(
+    fontSize: 10,
+    fontWeight: FontWeight.w500,
+    color: _primaryColor,
+  );
+  static const _colonStyle = TextStyle(
+    fontSize: 14,
+    fontWeight: FontWeight.bold,
+    color: Colors.black,
+  );
+  static const _buttonTextStyle = TextStyle(
+    fontSize: 14,
+    fontWeight: FontWeight.bold,
+  );
+  static const _resetButtonBorder = BorderSide(color: _accentColor, width: 2);
+
+  static final _arrowButtonDecoration = BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(4),
+    border: Border.all(color: _borderGrey, width: 1),
+  );
+
+  static final _sectionContainerDecoration = BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(8),
+    border: Border.all(color: _borderGrey, width: 1),
+  );
+
+  static final _containerBoxShadow = [
+    BoxShadow(
+      color: Colors.black.withValues(alpha: 0.05),
+      blurRadius: 8,
+      spreadRadius: 2,
+      offset: const Offset(0, -2),
+    ),
+  ];
+
   // Package names of apps that support scrolling (reels/shorts)
   final Set<String> scrollableAppPackages = {
     'com.instagram.android',
@@ -50,13 +101,9 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
   ];
 
   bool _hasScrollableAppSelected() {
-    for (final app in selectedApps) {
-      final packageName = app['packageName'] ?? '';
-      if (scrollableAppPackages.contains(packageName)) {
-        return true;
-      }
-    }
-    return false;
+    // Return true for all apps so users can set scroll limits for any application.
+    // The accessibility service will detect scrolls if the app supports them.
+    return selectedApps.isNotEmpty;
   }
 
   Future<void> _openAppSelector() async {
@@ -84,6 +131,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
   @override
   Widget build(BuildContext context) {
     final hasScrollableApp = _hasScrollableAppSelected();
+    final appSelected = selectedApps.isNotEmpty;
 
     return SingleChildScrollView(
       child: Container(
@@ -93,14 +141,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
             topLeft: Radius.circular(20),
             topRight: Radius.circular(20),
           ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 8,
-              spreadRadius: 2,
-              offset: const Offset(0, -2),
-            ),
-          ],
+          boxShadow: _containerBoxShadow,
         ),
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -109,46 +150,45 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Choose App Section
-              _buildSectionContainer(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Choose the App for Set Limit',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF263A96),
-                      ),
+              RepaintBoundary(
+                child: ElevatedButton(
+                  onPressed: _openAppSelector,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: appSelected ? _primaryColor : Colors.white,
+                    foregroundColor: appSelected ? Colors.white : _primaryColor,
+                    side: BorderSide(
+                      color: appSelected ? _primaryColor : _borderGrey,
+                      width: 1,
                     ),
-                    GestureDetector(
-                      onTap: _openAppSelector,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: selectedApps.isNotEmpty
-                              ? const Color(0xFF263A96)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                            color: selectedApps.isNotEmpty
-                                ? const Color(0xFF263A96)
-                                : Colors.grey[300] ?? Colors.grey,
-                            width: 1,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 16,
+                    ),
+                    elevation: 0,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Choose the App for Set Limit',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
-                        child: Icon(
-                          selectedApps.isNotEmpty
-                              ? Icons.check_box
-                              : Icons.check_box_outline_blank,
-                          color: selectedApps.isNotEmpty
-                              ? Colors.white
-                              : const Color(0xFF263A96),
-                          size: 16,
-                        ),
                       ),
-                    ),
-                  ],
+                      Icon(
+                        appSelected
+                            ? Icons.check_box
+                            : Icons.check_box_outline_blank,
+                        size: 18,
+                      ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -158,14 +198,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Set Lock Time',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF263A96),
-                      ),
-                    ),
+                    const Text('Set Lock Time', style: _textStyle13),
                     Row(
                       children: [
                         _buildArrowButton(
@@ -177,14 +210,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                           },
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          lockTimes[lockTimeIndex],
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black,
-                          ),
-                        ),
+                        Text(lockTimes[lockTimeIndex], style: _textStyle13Bold),
                         const SizedBox(width: 8),
                         _buildArrowButton(
                           icon: Icons.arrow_right,
@@ -213,14 +239,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                     // selector itself already displays the current mode, so the
                     // extra header creates a duplicate "Time Limit" label.
                     if (!hasScrollableApp) ...[
-                      const Text(
-                        'Set Time Limit',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF263A96),
-                        ),
-                      ),
+                      const Text('Set Time Limit', style: _textStyle13),
                       const SizedBox(height: 12),
                       // For non-scrollable apps, no scroll picker is displayed.
                     ],
@@ -239,14 +258,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                           ),
                           const Padding(
                             padding: EdgeInsets.symmetric(horizontal: 8),
-                            child: Text(
-                              ':',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black,
-                              ),
-                            ),
+                            child: Text(':', style: _colonStyle),
                           ),
                           if (editingScrollLimit)
                             _buildHorizontalValuePicker(
@@ -318,14 +330,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                                 ),
                                 const Padding(
                                   padding: EdgeInsets.symmetric(horizontal: 6),
-                                  child: Text(
-                                    ':',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.black,
-                                    ),
-                                  ),
+                                  child: Text(':', style: _colonStyle),
                                 ),
                                 _buildLabeledValuePicker(
                                   label: 'min',
@@ -341,7 +346,11 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                                     _lastTapTime = now;
                                     setState(() {
                                       if (timeLimitMinutes > 0) {
-                                        timeLimitMinutes--;
+                                        timeLimitMinutes =
+                                            (timeLimitMinutes - 10).clamp(
+                                              0,
+                                              59,
+                                            );
                                       }
                                     });
                                   },
@@ -355,9 +364,8 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                                     }
                                     _lastTapTime = now;
                                     setState(() {
-                                      if (timeLimitMinutes < 59) {
-                                        timeLimitMinutes++;
-                                      }
+                                      timeLimitMinutes = (timeLimitMinutes + 10)
+                                          .clamp(0, 59);
                                     });
                                   },
                                 ),
@@ -369,14 +377,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Time Limit',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: Color(0xFF263A96),
-                            ),
-                          ),
+                          const Text('Time Limit', style: _textStyle13),
                           Row(
                             children: [
                               _buildLabeledValuePicker(
@@ -411,14 +412,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                               ),
                               const Padding(
                                 padding: EdgeInsets.symmetric(horizontal: 6),
-                                child: Text(
-                                  ':',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.black,
-                                  ),
-                                ),
+                                child: Text(':', style: _colonStyle),
                               ),
                               _buildLabeledValuePicker(
                                 label: 'min',
@@ -434,7 +428,8 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                                   _lastTapTime = now;
                                   setState(() {
                                     if (timeLimitMinutes > 0) {
-                                      timeLimitMinutes--;
+                                      timeLimitMinutes = (timeLimitMinutes - 10)
+                                          .clamp(0, 59);
                                     }
                                   });
                                 },
@@ -448,9 +443,8 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                                   }
                                   _lastTapTime = now;
                                   setState(() {
-                                    if (timeLimitMinutes < 59) {
-                                      timeLimitMinutes++;
-                                    }
+                                    timeLimitMinutes = (timeLimitMinutes + 10)
+                                        .clamp(0, 59);
                                   });
                                 },
                               ),
@@ -480,10 +474,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                         });
                       },
                       style: OutlinedButton.styleFrom(
-                        side: const BorderSide(
-                          color: Color(0xFFE84C4F),
-                          width: 2,
-                        ),
+                        side: _resetButtonBorder,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
                         ),
@@ -492,7 +483,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                       child: const Text(
                         'Reset',
                         style: TextStyle(
-                          color: Color(0xFFE84C4F),
+                          color: _accentColor,
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
                         ),
@@ -504,7 +495,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
                     child: ElevatedButton(
                       onPressed: _saveLimits,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFE84C4F),
+                        backgroundColor: _accentColor,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
                         ),
@@ -532,11 +523,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
   Widget _buildSectionContainer({required Widget child}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.grey[300] ?? Colors.grey, width: 1),
-      ),
+      decoration: _sectionContainerDecoration,
       child: child,
     );
   }
@@ -552,14 +539,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
       children: [
         _buildArrowButton(icon: Icons.arrow_left, onTap: onDecrement),
         const SizedBox(width: 4),
-        Text(
-          value.toString(),
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
-            color: Colors.black,
-          ),
-        ),
+        Text(value.toString(), style: _textStyle13Bold),
         const SizedBox(width: 4),
         _buildArrowButton(icon: Icons.arrow_right, onTap: onIncrement),
       ],
@@ -574,12 +554,8 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: Colors.grey[300] ?? Colors.grey, width: 1),
-        ),
-        child: Icon(icon, size: 16, color: const Color(0xFF263A96)),
+        decoration: _arrowButtonDecoration,
+        child: Icon(icon, size: 16, color: _primaryColor),
       ),
     );
   }
@@ -600,7 +576,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
           style: const TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.bold,
-            color: Color(0xFF263A96),
+            color: _primaryColor,
           ),
         ),
         const SizedBox(width: 4),
@@ -625,14 +601,7 @@ class _SetAppLimitScreenState extends State<SetAppLimitScreen> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF263A96),
-          ),
-        ),
+        Text(label, style: _textStyle10),
         const SizedBox(height: 4),
         _buildHorizontalValuePicker(
           value: value,

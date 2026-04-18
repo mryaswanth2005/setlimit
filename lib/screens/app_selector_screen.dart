@@ -168,15 +168,11 @@ class _AppSelectorScreenState extends State<AppSelectorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Ensure the app list excludes already selected apps and already limited apps
+    // Show all apps except those that already have limits set
     final filteredApps = searchQuery.isEmpty
         ? installedApps
               .where(
                 (app) =>
-                    !selectedApps.any(
-                      (selected) =>
-                          selected['packageName'] == app['packageName'],
-                    ) &&
                     !widget.alreadyLimitedPackages.contains(app['packageName']),
               )
               .toList()
@@ -185,10 +181,6 @@ class _AppSelectorScreenState extends State<AppSelectorScreen> {
                 (app) =>
                     (app['name'] ?? '').toString().toLowerCase().contains(
                       searchQuery.toLowerCase(),
-                    ) &&
-                    !selectedApps.any(
-                      (selected) =>
-                          selected['packageName'] == app['packageName'],
                     ) &&
                     !widget.alreadyLimitedPackages.contains(app['packageName']),
               )
@@ -365,11 +357,16 @@ class _AppSelectorScreenState extends State<AppSelectorScreen> {
                           horizontal: 16,
                           vertical: 4,
                         ),
+                        tileColor: isSelected
+                            ? const Color(0xFF263A96).withValues(alpha: 0.15)
+                            : null,
                         leading: Container(
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(
-                            color: Colors.grey[100],
+                            color: isSelected
+                                ? const Color(0xFF263A96).withValues(alpha: 0.1)
+                                : Colors.grey[100],
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: _AppIconWidget(packageName: packageName),
@@ -378,11 +375,12 @@ class _AppSelectorScreenState extends State<AppSelectorScreen> {
                           appName,
                           style: TextStyle(
                             fontSize: 15,
-                            fontWeight: FontWeight.w500,
+                            fontWeight: isSelected
+                                ? FontWeight.bold
+                                : FontWeight.w500,
                             color: isSelected
-                                ? Colors.blue
-                                : Colors
-                                      .grey, // Blue if selected, grey otherwise
+                                ? const Color(0xFF263A96)
+                                : Colors.grey,
                           ),
                         ),
                         subtitle: Column(
@@ -410,7 +408,7 @@ class _AppSelectorScreenState extends State<AppSelectorScreen> {
                         ),
                         trailing: Checkbox(
                           value: isSelected,
-                          activeColor: Colors.blue,
+                          activeColor: const Color(0xFF263A96),
                           checkColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(4),

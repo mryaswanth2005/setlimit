@@ -99,7 +99,7 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
         MethodChannelService.onCounterUpdated = _handleCounterUpdate;
         MethodChannelService.onLimitReached = _handleLimitReached;
         MethodChannelService.onMidnightReset = _handleMidnightReset;
-        MethodChannelService.onLimitsUpdated = refreshLimitsFromStorage;
+        MethodChannelService.onLimitsUpdated = _handleLimitsUpdated;
         MethodChannelService.initialize();
 
         // Process any pending history from native side (e.g. from midnight reset)
@@ -225,8 +225,13 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Handle counter update from native side
-  void _handleCounterUpdate(String appType, int count) {
+  /// Handle counter updates from native side
+  Future<void> _handleCounterUpdate(
+    String appType,
+    String? packageName,
+    int count,
+  ) async {
+    debugPrint('Native side counter update: [$appType ($packageName)] count=$count');
     if (appType == 'instagram') {
       _instagramCounter = _instagramCounter.copyWith(
         currentCount: count,
@@ -238,31 +243,47 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
         isLocked: count >= _youtubeCounter.dailyLimit,
       );
     }
+
+    // Sync into the modern dynamic limit JSON
+    await _syncSavedLimitByAppType(appType, packageName, count);
+    
+    // Save to persistent storage if needed (legacy keys)
     _storageService.saveCounter(appType, count);
-
-    // Keep saved app limit usage in sync with native counter updates.
-    _syncSavedLimitByAppType(appType, count);
-
-    // Refresh limits from storage to immediately reflect lock state updates.
-    refreshLimitsFromStorage();
 
     notifyListeners();
   }
 
   /// Sync counter value into the saved app limit (if configured for this app)
-  Future<void> _syncSavedLimitByAppType(String appType, int count) async {
-    final packageName = appType == 'youtube'
-        ? 'com.google.android.youtube'
-        : (appType == 'instagram' ? 'com.instagram.android' : null);
-    if (packageName == null) return;
+  Future<void> _syncSavedLimitByAppType(
+    String appType,
+    String? packageName,
+    int count,
+  ) async {
+    // If we have a specific package name, try to find a direct match first
+    int index = -1;
+    if (packageName != null) {
+      index = _savedLimits.indexWhere(
+        (limit) => limit.apps.any((app) => app['packageName'] == packageName),
+      );
+    }
 
-    final index = _savedLimits.indexWhere(
-      (limit) => limit.apps.any((app) => app['packageName'] == packageName),
-    );
+    // Fallback to legacy mapping if no direct match or no package name provided
+    if (index == -1) {
+      final legacyPackageName = appType == 'youtube'
+          ? 'com.google.android.youtube'
+          : (appType == 'instagram' ? 'com.instagram.android' : null);
+          
+      if (legacyPackageName != null) {
+        index = _savedLimits.indexWhere(
+          (limit) => limit.apps.any((app) => app['packageName'] == legacyPackageName),
+        );
+      }
+    }
+
     if (index == -1) return;
 
     final limit = _savedLimits[index];
-    if (!limit.hasScrollableApp) return;
+    if (limit.scrollLimit <= 0) return;
 
     // Set to native counter value (not incremental) to keep in sync.
     if (limit.currentScrollUsed != count) {
@@ -289,6 +310,12 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     // Process the history that Native side just saved as pending
     await _processPendingHistory();
     await resetAllCounters();
+  }
+
+  /// Handle limits updated event from native side (for non-Instagram/YouTube apps)
+  Future<void> _handleLimitsUpdated() async {
+    debugPrint('Limits updated from native side, refreshing...');
+    await refreshLimitsFromStorage();
   }
 
   /// Set daily limit for an app

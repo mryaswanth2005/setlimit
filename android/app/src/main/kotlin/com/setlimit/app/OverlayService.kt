@@ -83,7 +83,7 @@ class OverlayService : Service() {
                         val buttonContainer = (view as android.widget.LinearLayout).getChildAt(view.childCount - 1) as android.widget.LinearLayout
                         val button = buttonContainer.getChildAt(0) as TextView
                         if (button.text.toString().contains("Loading")) {
-                            button.text = "Watch Ad to Unlock \uD83C\uDFAC"
+                            button.text = "Urgent to Unlock ⏰"
                             button.isEnabled = true
                         }
                     } catch (e: Exception) {
@@ -236,49 +236,85 @@ class OverlayService : Service() {
             Log.e(TAG, "Error showing counter bubble: ${e.message}", e)
         }
     }
-    
-    private fun updateCounterBubbleFromPrefs(appType: String) {
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val countKey = if (appType == "instagram") "flutter.INSTAGRAM_COUNT" else "flutter.YOUTUBE_COUNT"
-        val limitKey = if (appType == "instagram") "flutter.INSTAGRAM_LIMIT" else "flutter.YOUTUBE_LIMIT"
+
+    private fun updateCounterBubbleFromPrefs(packageName: String) {
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_MULTI_PROCESS)
+        val jsonStr = prefs.getString("flutter.saved_app_limits", "[]") ?: "[]"
         
-        val count = prefs.getLong(countKey, 0L).toInt()
-        val limit = prefs.getLong(limitKey, 0L).toInt()
+        try {
+            val array = org.json.JSONArray(jsonStr)
+            for (i in 0 until array.length()) {
+                val limitObj = array.getJSONObject(i)
+                val apps = limitObj.getJSONArray("apps")
+                var match = false
+                var appName = packageName
+                for (j in 0 until apps.length()) {
+                    val app = apps.getJSONObject(j)
+                    if (app.optString("packageName") == packageName) {
+                        match = true
+                        appName = app.optString("name", packageName)
+                        break
+                    }
+                }
+                
+                if (match) {
+                    val count = limitObj.optInt("currentScrollUsed", 0)
+                    val limit = limitObj.optInt("scrollLimit", 0)
+                    
+                    if (limit > 0) {
+                        updateCounterBubble(packageName, count, limit, appName)
+                    } else {
+                        // If no scroll limit, maybe show time? No, usually bubble is for scrolls
+                        updateCounterBubble(packageName, count, 0, appName)
+                    }
+                    return
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating bubble from JSON: ${e.message}")
+        }
         
-        updateCounterBubble(appType, count, limit)
+        // Hide if no limit found for this app
+        hideCounterBubble()
     }
     
-    private fun updateCounterBubble(appType: String, count: Int, limit: Int) {
+    private fun updateCounterBubble(packageName: String, count: Int, limit: Int, appName: String = "") {
         val view = counterBubbleView
         if (view is TextView) {
-            val emoji = if (appType == "instagram") "📸" else "🎬"
-            view.text = "$emoji $count/$limit"
+            val emoji = when {
+                packageName.contains("instagram") -> "📸"
+                packageName.contains("youtube") -> "🎬"
+                packageName.contains("tiktok") -> "📱"
+                packageName.contains("snapchat") -> "👻"
+                else -> "📊"
+            }
+            
+            if (limit > 0) {
+                view.text = "$emoji $count/$limit"
+            } else {
+                view.text = "$emoji $count"
+            }
+            
+            val percentage = if (limit > 0) count.toFloat() / limit else 0f
             
             // Create rounded background with appropriate color
             val drawable = android.graphics.drawable.GradientDrawable()
             drawable.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             drawable.cornerRadius = 50f
-            drawable.setStroke(3, Color.WHITE)
+            drawable.setStroke(3, android.graphics.Color.WHITE)
             
-            // Change background color based on progress
-            val percentage = if (limit > 0) count.toFloat() / limit else 0f
-            val bgColor = when {
-                percentage >= 1.0f -> Color.parseColor("#D32F2F") // Red - at limit
-                percentage >= 0.8f -> Color.parseColor("#FF9800") // Orange - near limit
-                percentage >= 0.6f -> Color.parseColor("#FFC107") // Yellow - getting there
-                else -> {
-                    // Default app color
-                    if (appType == "instagram") {
-                        Color.parseColor("#E1306C") // Instagram pink
-                    } else {
-                        Color.parseColor("#FF0000") // YouTube red
-                    }
-                }
+            val color = when {
+                percentage >= 1.0f -> android.graphics.Color.RED
+                percentage >= 0.8f -> 0xFFE65100.toInt() // Dark Orange
+                packageName.contains("instagram") -> 0xFFE1306C.toInt()
+                packageName.contains("youtube") -> 0xFFFF0000.toInt()
+                else -> 0xFF263A96.toInt()
             }
-            drawable.setColor(bgColor)
+            drawable.setColor(color)
             view.background = drawable
         }
     }
+
     
     private fun hideCounterBubble() {
         counterBubbleView?.let {
@@ -314,9 +350,8 @@ class OverlayService : Service() {
             } else {
                 WindowManager.LayoutParams.TYPE_PHONE
             },
-            // Ensure this lock overlay intercepts touch events and prevents underlying app interaction.
-            WindowManager.LayoutParams.FLAG_FULLSCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            // Allow home button and system keys while showing overlay
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         
@@ -662,9 +697,9 @@ class OverlayService : Service() {
             android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
         )
         
-        // "Watch Ad to Unlock" button
+        // "Urgent to Unlock" button
         val button = TextView(this)
-        button.text = "Watch Ad to Unlock \uD83C\uDFAC"
+        button.text = "Urgent to Unlock ⏰"
         button.textSize = 18f
         button.setTextColor(Color.WHITE)
         button.gravity = Gravity.CENTER
@@ -697,9 +732,9 @@ class OverlayService : Service() {
             )
         })
         
-        // "Go to Set Limit" button
+        // "Wait to Unlock" button
         val setLimitButton = TextView(this)
-        setLimitButton.text = "Open App \u2699\uFE0F"
+        setLimitButton.text = "Wait to Unlock ⏱️"
         setLimitButton.textSize = 18f
         setLimitButton.setTextColor(Color.WHITE)
         setLimitButton.gravity = Gravity.CENTER
