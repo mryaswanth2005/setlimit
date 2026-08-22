@@ -22,18 +22,19 @@ class DailyUsageAdapter extends TypeAdapter<DailyUsage> {
       youtubeCount: fields[2] as int,
       instagramLimit: fields[3] as int,
       youtubeLimit: fields[4] as int,
-      instagramLocked: fields[5] as bool,
-      youtubeLocked: fields[6] as bool,
-      adUnlockUsed: fields[7] as bool,
-      adExtraReels: fields[8] as int,
-      adUnlockTime: fields[9] as DateTime?,
+      instagramLocked: fields[5] as bool? ?? false,
+      youtubeLocked: fields[6] as bool? ?? false,
+      lifeUnlockUsed: fields[7] as bool? ?? false,
+      livesUsedCount: fields[8] as int? ?? 0,
+      // Field 9 (adUnlockTime) is no longer used; read is skipped gracefully
+      // via the dynamic fields map — old records with field 9 are ignored.
     );
   }
 
   @override
   void write(BinaryWriter writer, DailyUsage obj) {
     writer
-      ..writeByte(10)
+      ..writeByte(9)
       ..writeByte(0)
       ..write(obj.date)
       ..writeByte(1)
@@ -49,11 +50,9 @@ class DailyUsageAdapter extends TypeAdapter<DailyUsage> {
       ..writeByte(6)
       ..write(obj.youtubeLocked)
       ..writeByte(7)
-      ..write(obj.adUnlockUsed)
+      ..write(obj.lifeUnlockUsed)
       ..writeByte(8)
-      ..write(obj.adExtraReels)
-      ..writeByte(9)
-      ..write(obj.adUnlockTime);
+      ..write(obj.livesUsedCount);
   }
 
   @override

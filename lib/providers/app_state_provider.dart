@@ -9,6 +9,13 @@ import 'package:reel_tracker/services/usage_history_service.dart';
 
 import 'package:flutter/widgets.dart';
 
+// ─────────────────────────────────────────────
+//  Lives constants
+// ─────────────────────────────────────────────
+const int kMaxDailyLives = 3;
+const String _livesUsedKey = 'daily_lives_used';
+const String _livesDateKey = 'daily_lives_date';
+
 /// Provider for managing app state
 class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   final StorageService _storageService = StorageService();
@@ -35,7 +42,11 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _isLoading = true; // Keep splash screen active while init runs
   bool _isOnboardingComplete = false;
 
-  // Saved app limits
+  // ─── Lives system ───────────────────────────
+  int _dailyLivesUsed = 0;
+  String _livesDate = ''; // 'yyyy-MM-dd' of the day lives were last tracked
+
+  // ─── Saved app limits ───────────────────────
   List<AppLimit> _savedLimits = [];
   static const String _savedLimitsKey = 'saved_app_limits';
 
@@ -49,7 +60,7 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  // Getters
+  // ─── Getters ────────────────────────────────
   AppCounter get instagramCounter => _instagramCounter;
   AppCounter get youtubeCounter => _youtubeCounter;
   AppSettings get settings => _settings;
@@ -60,6 +71,15 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool get hasAllPermissions =>
       _isAccessibilityEnabled && _hasOverlayPermission;
   List<AppLimit> get savedLimits => _savedLimits;
+
+  /// Number of lives remaining today (0–3)
+  int get livesRemaining =>
+      (kMaxDailyLives - _dailyLivesUsed).clamp(0, kMaxDailyLives);
+
+  /// Whether the user has any lives left today
+  bool get hasLivesLeft => livesRemaining > 0;
+
+  // ─── Initialize ─────────────────────────────
 
   /// Initialize the provider
   Future<void> initialize() async {
@@ -75,15 +95,10 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
       // Check permissions early so routing is accurate after splash.
       await checkPermissions();
       _isOnboardingComplete = await isOnboardingComplete();
+      // Load lives state
+      await _loadLivesState();
     } catch (e) {
       debugPrint('Error during early initialization: $e');
-    }
-
-    // Keep splash visible at least long enough to avoid a flash.
-    final minSplashDuration = const Duration(milliseconds: 3000);
-    final elapsed = DateTime.now().difference(start);
-    if (elapsed < minSplashDuration) {
-      await Future.delayed(minSplashDuration - elapsed);
     }
 
     _isLoading = false;
@@ -115,6 +130,110 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  // ─── Lives System ───────────────────────────
+
+  /// Load lives state from SharedPreferences; resets if a new day has started.
+  Future<void> _loadLivesState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final today = _todayString();
+      final savedDate = prefs.getString(_livesDateKey) ?? '';
+
+      if (savedDate != today) {
+        // New day — reset lives
+        _dailyLivesUsed = 0;
+        _livesDate = today;
+        await prefs.setInt(_livesUsedKey, 0);
+        await prefs.setString(_livesDateKey, today);
+        debugPrint('Lives reset for new day: $today');
+      } else {
+        _dailyLivesUsed = prefs.getInt(_livesUsedKey) ?? 0;
+        _livesDate = savedDate;
+        debugPrint('Lives loaded: $_dailyLivesUsed used today');
+      }
+    } catch (e) {
+      debugPrint('Error loading lives state: $e');
+    }
+  }
+
+  /// Persist current lives state
+  Future<void> _saveLivesState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_livesUsedKey, _dailyLivesUsed);
+      await prefs.setString(_livesDateKey, _livesDate);
+    } catch (e) {
+      debugPrint('Error saving lives state: $e');
+    }
+  }
+
+  /// Use one life to immediately unlock a locked app limit.
+  /// Returns true if successful, false if no lives remain.
+  Future<bool> useLifeToUnlock(AppLimit limit) async {
+    // Check we have lives available
+    if (!hasLivesLeft) {
+      debugPrint('No lives remaining today');
+      return false;
+    }
+
+    try {
+      final index = _savedLimits.indexWhere((l) => l.id == limit.id);
+      if (index == -1) {
+        debugPrint('useLifeToUnlock: limit not found');
+        return false;
+      }
+
+      // Consume one life
+      _dailyLivesUsed++;
+      _livesDate = _todayString();
+      await _saveLivesState();
+      debugPrint('Life used! Lives remaining: $livesRemaining');
+
+      // Unlock the app limit (reset usage, clear lock)
+      _savedLimits[index] = AppLimit(
+        id: limit.id,
+        apps: limit.apps,
+        hasScrollableApp: limit.hasScrollableApp,
+        scrollLimit: limit.scrollLimit,
+        timeLimitHours: limit.timeLimitHours,
+        timeLimitMinutes: limit.timeLimitMinutes,
+        currentScrollUsed: 0,
+        currentTimeUsedMinutes: 0,
+        currentTimeUsedSeconds: 0,
+        lockTime: limit.lockTime,
+        isLocked: false,
+        lockEndTime: null,
+        createdAt: limit.createdAt,
+      );
+
+      await _persistSavedLimits();
+
+      // Also reset legacy counters for Instagram/YouTube if applicable
+      for (final app in limit.apps) {
+        final pkg = app['packageName'];
+        if (pkg == 'com.instagram.android') {
+          await resetCounter('instagram');
+        } else if (pkg == 'com.google.android.youtube') {
+          await resetCounter('youtube');
+        }
+      }
+
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('Error using life to unlock: $e');
+      return false;
+    }
+  }
+
+  /// Returns today's date as 'yyyy-MM-dd'
+  String _todayString() {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  // ─── Pending History ────────────────────────
+
   /// Process pending history saved by native code during midnight reset
   Future<void> _processPendingHistory() async {
     try {
@@ -127,8 +246,7 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
         final instagramLimit =
             prefs.getInt('HISTORY_PENDING_INSTAGRAM_LIMIT') ?? 0;
         final youtubeLimit = prefs.getInt('HISTORY_PENDING_YOUTUBE_LIMIT') ?? 0;
-        final adUnlockUsed =
-            prefs.getBool('HISTORY_PENDING_AD_UNLOCK') ?? false;
+        final livesUsedToday = _dailyLivesUsed;
 
         // Save to Hive
         await UsageHistoryService().saveTodayUsage(
@@ -138,8 +256,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
             youtubeCount: youtubeCount,
             instagramLimit: instagramLimit,
             youtubeLimit: youtubeLimit,
-            adUnlockUsed: adUnlockUsed,
-            adExtraReels: adUnlockUsed ? 5 : 0, // Assume 5 if used
+            lifeUnlockUsed: livesUsedToday > 0,
+            livesUsedCount: livesUsedToday,
           ),
         );
 
@@ -149,7 +267,6 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
         await prefs.remove('HISTORY_PENDING_YOUTUBE');
         await prefs.remove('HISTORY_PENDING_INSTAGRAM_LIMIT');
         await prefs.remove('HISTORY_PENDING_YOUTUBE_LIMIT');
-        await prefs.remove('HISTORY_PENDING_AD_UNLOCK');
 
         debugPrint('Processed pending history for $pendingDate');
       }
@@ -157,6 +274,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
       debugPrint('Error processing pending history: $e');
     }
   }
+
+  // ─── Data Loading ───────────────────────────
 
   /// Load data from local storage
   Future<void> _loadData() async {
@@ -225,13 +344,17 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // ─── Method Channel Handlers ────────────────
+
   /// Handle counter updates from native side
   Future<void> _handleCounterUpdate(
     String appType,
     String? packageName,
     int count,
   ) async {
-    debugPrint('Native side counter update: [$appType ($packageName)] count=$count');
+    debugPrint(
+      'Native side counter update: [$appType ($packageName)] count=$count',
+    );
     if (appType == 'instagram') {
       _instagramCounter = _instagramCounter.copyWith(
         currentCount: count,
@@ -246,7 +369,7 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     // Sync into the modern dynamic limit JSON
     await _syncSavedLimitByAppType(appType, packageName, count);
-    
+
     // Save to persistent storage if needed (legacy keys)
     _storageService.saveCounter(appType, count);
 
@@ -272,10 +395,11 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
       final legacyPackageName = appType == 'youtube'
           ? 'com.google.android.youtube'
           : (appType == 'instagram' ? 'com.instagram.android' : null);
-          
+
       if (legacyPackageName != null) {
         index = _savedLimits.indexWhere(
-          (limit) => limit.apps.any((app) => app['packageName'] == legacyPackageName),
+          (limit) =>
+              limit.apps.any((app) => app['packageName'] == legacyPackageName),
         );
       }
     }
@@ -310,6 +434,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     // Process the history that Native side just saved as pending
     await _processPendingHistory();
     await resetAllCounters();
+    // Reset lives for the new day
+    await _loadLivesState();
   }
 
   /// Handle limits updated event from native side (for non-Instagram/YouTube apps)
@@ -317,6 +443,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     debugPrint('Limits updated from native side, refreshing...');
     await refreshLimitsFromStorage();
   }
+
+  // ─── Limit Management ───────────────────────
 
   /// Set daily limit for an app
   Future<void> setLimit(String appType, int limit) async {
@@ -391,6 +519,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // ─── Permissions ────────────────────────────
+
   /// Check permission status
   Future<void> checkPermissions() async {
     try {
@@ -439,6 +569,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  // ─── Onboarding ─────────────────────────────
+
   /// Check if onboarding has been completed
   Future<bool> isOnboardingComplete() async {
     try {
@@ -462,6 +594,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // ─── Refresh ────────────────────────────────
+
   /// Refresh data from native side
   Future<void> refresh() async {
     await _loadData();
@@ -481,6 +615,9 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
         final newLimits = AppLimit.decodeList(json);
         _savedLimits = newLimits;
       }
+
+      // Also refresh lives state (handles date rollover)
+      await _loadLivesState();
 
       // Check if any locked apps should be unlocked (on latest data)
       await checkAndUnlockApps();
@@ -516,6 +653,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
       _savedLimits = [];
     }
   }
+
+  // ─── App Limit Helpers ──────────────────────
 
   /// Check if an app package is already in any saved limit
   bool isAppAlreadyLimited(String packageName) {
@@ -621,57 +760,6 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Unlock app limit after watching an ad
-  Future<void> unlockAppWithAd(AppLimit? limit, String appName) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('HISTORY_PENDING_AD_UNLOCK', true);
-
-      if (limit != null) {
-        final index = _savedLimits.indexWhere((l) => l.id == limit.id);
-        if (index != -1) {
-          _savedLimits[index] = AppLimit(
-            id: limit.id,
-            apps: limit.apps,
-            hasScrollableApp: limit.hasScrollableApp,
-            scrollLimit: limit.scrollLimit,
-            timeLimitHours: limit.timeLimitHours,
-            timeLimitMinutes: limit.timeLimitMinutes,
-            currentScrollUsed: 0,
-            currentTimeUsedMinutes: 0,
-            currentTimeUsedSeconds: 0,
-            lockTime: limit.lockTime,
-            isLocked: false,
-            lockEndTime: null,
-            createdAt: limit.createdAt,
-          );
-
-          await _persistSavedLimits();
-
-          for (final app in limit.apps) {
-            final pkg = app['packageName'];
-            if (pkg == 'com.instagram.android') {
-              await resetCounter('instagram');
-            } else if (pkg == 'com.google.android.youtube') {
-              await resetCounter('youtube');
-            }
-          }
-        }
-      } else {
-        if (appName.toLowerCase().contains('instagram')) {
-          await resetCounter('instagram');
-        } else if (appName.toLowerCase().contains('youtube')) {
-          await resetCounter('youtube');
-        }
-      }
-
-      // Attempt to immediately sync changes to native bounds
-      notifyListeners();
-    } catch (e) {
-      debugPrint('Error unlocking app with ad: $e');
-    }
-  }
-
   /// Parse lock duration string to Duration
   Duration _parseLockDuration(String lockTime) {
     switch (lockTime) {
@@ -727,6 +815,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
       debugPrint('Error persisting saved limits: $e');
     }
   }
+
+  // ─── Lifecycle ──────────────────────────────
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {

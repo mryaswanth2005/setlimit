@@ -27,13 +27,10 @@ class DailyUsage extends HiveObject {
   final bool youtubeLocked;
 
   @HiveField(7)
-  final bool adUnlockUsed;
+  final bool lifeUnlockUsed;
 
   @HiveField(8)
-  final int adExtraReels; // Extra reels granted by ad
-
-  @HiveField(9)
-  final DateTime? adUnlockTime;
+  final int livesUsedCount; // Number of lives used today (0–3)
 
   DailyUsage({
     required this.date,
@@ -43,9 +40,8 @@ class DailyUsage extends HiveObject {
     required this.youtubeLimit,
     this.instagramLocked = false,
     this.youtubeLocked = false,
-    this.adUnlockUsed = false,
-    this.adExtraReels = 0,
-    this.adUnlockTime,
+    this.lifeUnlockUsed = false,
+    this.livesUsedCount = 0,
   });
 
   /// Check if Instagram stayed within limit
@@ -72,9 +68,8 @@ class DailyUsage extends HiveObject {
     int? youtubeLimit,
     bool? instagramLocked,
     bool? youtubeLocked,
-    bool? adUnlockUsed,
-    int? adExtraReels,
-    DateTime? adUnlockTime,
+    bool? lifeUnlockUsed,
+    int? livesUsedCount,
   }) {
     return DailyUsage(
       date: date ?? this.date,
@@ -84,14 +79,13 @@ class DailyUsage extends HiveObject {
       youtubeLimit: youtubeLimit ?? this.youtubeLimit,
       instagramLocked: instagramLocked ?? this.instagramLocked,
       youtubeLocked: youtubeLocked ?? this.youtubeLocked,
-      adUnlockUsed: adUnlockUsed ?? this.adUnlockUsed,
-      adExtraReels: adExtraReels ?? this.adExtraReels,
-      adUnlockTime: adUnlockTime ?? this.adUnlockTime,
+      lifeUnlockUsed: lifeUnlockUsed ?? this.lifeUnlockUsed,
+      livesUsedCount: livesUsedCount ?? this.livesUsedCount,
     );
   }
 
   @override
   String toString() {
-    return 'DailyUsage(date: $date, instagram: $instagramCount/$instagramLimit, youtube: $youtubeCount/$youtubeLimit)';
+    return 'DailyUsage(date: $date, instagram: $instagramCount/$instagramLimit, youtube: $youtubeCount/$youtubeLimit, livesUsed: $livesUsedCount)';
   }
 }

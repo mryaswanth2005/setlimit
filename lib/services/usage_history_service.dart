@@ -153,8 +153,8 @@ class UsageHistoryService {
         'youtubeLimit': usage.youtubeLimit,
         'instagramLocked': usage.instagramLocked,
         'youtubeLocked': usage.youtubeLocked,
-        'adUnlockUsed': usage.adUnlockUsed,
-        'adExtraReels': usage.adExtraReels,
+        'lifeUnlockUsed': usage.lifeUnlockUsed,
+        'livesUsedCount': usage.livesUsedCount,
       };
     }).toList();
   }

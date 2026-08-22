@@ -1,4 +1,4 @@
-package com.setlimit.app
+﻿package com.setlimit.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -47,6 +47,8 @@ class ReelAccessibilityService : AccessibilityService() {
     private val perAppLastScrollX = mutableMapOf<String, Int>()
     private val perAppLastScrollY = mutableMapOf<String, Int>()
     private val perAppLastFromIndex = mutableMapOf<String, Int>()
+    private val perAppLastItemCount = mutableMapOf<String, Int>() // For ViewPager2 itemCount tracking
+    private val perAppLastToIndex = mutableMapOf<String, Int>()
 
     private fun isSocialApp(packageName: String): Boolean {
         val p = packageName.lowercase()
@@ -62,7 +64,7 @@ class ReelAccessibilityService : AccessibilityService() {
     )
 
     // Ignore scroll events fired immediately after an app gains focus (app startup / feed load)
-    private val SCROLL_IGNORE_ON_FOCUS_MS = 300L
+    private val SCROLL_IGNORE_ON_FOCUS_MS = 1500L
     private val perAppFocusTime = mutableMapOf<String, Long>()
     
     // Notification
@@ -172,7 +174,8 @@ class ReelAccessibilityService : AccessibilityService() {
                         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
-                   AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                   AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                   AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
             notificationTimeout = 100
         }
         serviceInfo = info
@@ -334,15 +337,22 @@ class ReelAccessibilityService : AccessibilityService() {
         }
     }
 
+
     private fun handleScrollOrContentEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
         val packageName = event.packageName?.toString() ?: return
         if (packageName == "com.setlimit.app" || packageName == "com.android.launcher" || packageName == "com.android.systemui") return
 
+        val lowerPkg = packageName.lowercase()
+        val isYoutubeApp = lowerPkg.contains("youtube")
+        val isSnapchatApp = lowerPkg.contains("snapchat")
+        val isTikTokApp = lowerPkg.contains("tiktok") || lowerPkg.contains("musically") || lowerPkg.contains("trill")
+        val isInstagramApp = lowerPkg.contains("instagram")
+
         val currentTime = System.currentTimeMillis()
 
-        // 1. Time Tracking: Always update time usage for the current foreground app
+        // 1. Time Tracking
         if (appStartTimeMillis > 0 && isScreenOn && packageName == currentForegroundApp) {
             val timeDelta = currentTime - appStartTimeMillis
             if (timeDelta >= 1000) {
@@ -351,114 +361,137 @@ class ReelAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 2. Only proceed for Scroll, View Selected, or Content Changed events
-        val isScrollEvent = event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED
-        val isSelectEvent = event.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED
-        val isContentEvent = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        
-        if (!isScrollEvent && !isSelectEvent && !isContentEvent) return
+        // 2. Identify Shorts apps
+        val isShortsApp = isYoutubeApp || isSnapchatApp || isTikTokApp || isInstagramApp
 
-        // 3. Skip events fired immediately after focus (programmatic loads)
+        // 3. Allowed Event Types
+        val eventType = event.eventType
+        val isScrollOrSelect = eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_SELECTED
+        val isYoutubeContentChanged = isYoutubeApp && eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+
+        // Some YouTube Shorts builds emit content-change events instead of view-scrolled.
+        // We allow them, but only with strict gating later.
+        if (!isScrollOrSelect && !isYoutubeContentChanged) return
+
+        // 4. Focus Settle
         val focusTime = perAppFocusTime[packageName] ?: 0L
         if (currentTime - focusTime < SCROLL_IGNORE_ON_FOCUS_MS) return
 
-        // 4. Source-based Filtering: Ignore obvious Chat/Comment/Small UI blocks for ALL apps
-        var isLargeView = false
+        // 5. Broad Filters
         val source = event.source
-        if (source != null) {
-            try {
+        val cls = event.className?.toString() ?: ""
+        val sourceCls = source?.className?.toString() ?: ""
+        val isScrollableView = (source?.isScrollable == true) ||
+            SCROLLABLE_VIEW_CLASSES.any { it.equals(cls, ignoreCase = true) || it.equals(sourceCls, ignoreCase = true) }
+        
+        if (!isShortsApp && source != null) {
+             try {
+                val resourceId = source.viewIdResourceName ?: ""
+                if (resourceId.isNotEmpty() &&
+                    IGNORED_RESOURCE_KEYWORDS.any { resourceId.contains(it, ignoreCase = true) }) {
+                    return
+                }
+
                 val bounds = android.graphics.Rect()
                 source.getBoundsInScreen(bounds)
-                val screenHeight = resources.displayMetrics.heightPixels
-                val viewHeight = bounds.height()
-                
-                // Definitions: Large = main content (>50%), Tiny = ignore-worthy (<30%)
-                isLargeView = viewHeight >= screenHeight * 0.50
-
-                // Ignore views with chat/message related resource IDs - but ONLY if they aren't the main large view
+                val screenH = resources.displayMetrics.heightPixels
+                val viewH   = bounds.height()
+                // Ignore tiny UI widgets (e.g. comment/search rows), but do NOT ignore real scroll containers.
+                if (!isScrollableView && viewH > 0 && viewH < screenH * 0.20) return
+            } finally { }
+        } else if (isShortsApp && source != null) {
+             try {
                 val resourceId = source.viewIdResourceName ?: ""
-                if (resourceId.isNotEmpty() && !isLargeView && IGNORED_RESOURCE_KEYWORDS.any { resourceId.contains(it, ignoreCase = true) }) {
-                    return
+                val lowerResId = resourceId.lowercase()
+                // For YouTube Shorts, avoid over-filtering: many internal IDs are not stable.
+                // Still ignore obvious search widgets.
+                if (resourceId.isNotEmpty()) {
+                    if (isYoutubeApp) {
+                        if (lowerResId.contains("search")) return
+                    } else {
+                        // ONLY block search/direct/message for non-YouTube Shorts apps.
+                        if (lowerResId.contains("search") || lowerResId.contains("direct") || lowerResId.contains("message")) return
+                    }
                 }
-
-                // Threshold check: block small scrolling areas (inputs, chat bubbles, toolbars, etc)
-                // EXCEPT for selection events in target apps which are likely page changes
-                if (viewHeight < screenHeight * 0.30 && !isSelectEvent) {
-                    Log.d(TAG, "Skipping small view: ${viewHeight}px height ($packageName)")
-                    return
-                }
-            } finally {
-                // Do not recycle source if we want to use it elsewhere, but for event source it's usually safe
-                // source.recycle() 
-            }
-        } else if (isSelectEvent || isContentEvent) {
-            // Events in target apps with NULL source (often custom pagers) are assumed to be main content
-            isLargeView = true
+                
+                val bounds = android.graphics.Rect()
+                source.getBoundsInScreen(bounds)
+                val screenH = resources.displayMetrics.heightPixels
+                val viewH   = bounds.height()
+                // Ignore tiny overlays, but keep real scroll containers.
+                if (!isScrollableView && viewH > 0 && viewH < screenH * 0.10) return
+            } finally { }
         }
 
-        val sourceClassName = event.className?.toString() ?: ""
-        // Always ignore UI controls and input fields, especially for Content Changed events
-        if (IGNORED_VIEW_CLASSES.any { sourceClassName.contains(it, ignoreCase = true) }) {
-            return
-        }
-        
-        // Typing detection: Content changes with text are usually typing, not scrolling content
-        if (isContentEvent && event.text.isNotEmpty()) {
-            return
+        // Ignore known non-content widgets, but keep YouTube shorts if it reports as HorizontalScrollView.
+        val ignoredClass = IGNORED_VIEW_CLASSES.firstOrNull { cls.contains(it, ignoreCase = true) }
+        if (ignoredClass != null) {
+            val isHorizontalScrollView = ignoredClass.equals("android.widget.HorizontalScrollView", ignoreCase = true)
+            if (!(isYoutubeApp && isHorizontalScrollView)) return
         }
 
-        // 5. Movement Detection
+        // If this is a YouTube content-change event, ensure it is *very likely* a swipe/page change.
+        if (isYoutubeContentChanged) {
+            // Must look like a scroll container.
+            if (!isScrollableView) return
+            // Content change types must be non-trivial (avoid noisy events).
+            val changeTypes = event.contentChangeTypes
+            if (changeTypes == 0) return
+        }
+
+        // 6. Index Tracking for Shorts Apps
+        // ViewPager2 and RecyclerView-based feeds change their fromIndex when the visible item changes.
         val fromIndex = event.fromIndex
+        val toIndex = event.toIndex
         val lastFromIndex = perAppLastFromIndex[packageName] ?: -1
-        
-        val scrollX = event.scrollX
-        val scrollY = event.scrollY
-        val lastX = perAppLastScrollX[packageName] ?: 0
-        val lastY = perAppLastScrollY[packageName] ?: 0
-        
-        // Coordinates of -1 or 0 often indicate adapter-based views or special scroll containers
-        val hasPixelData = scrollX != -1 && scrollY != -1 && (scrollX != 0 || scrollY != 0)
-        val deltaX = Math.abs(scrollX - lastX)
-        val deltaY = Math.abs(scrollY - lastY)
-        
-        val hasSignificantPixels = hasPixelData && (deltaX >= MIN_SCROLL_DISTANCE || deltaY >= MIN_SCROLL_DISTANCE)
-        val hasItemChange = fromIndex != -1 && fromIndex != lastFromIndex
-        
-        // Count the scroll if it's vertical movement, a page selection, or a significant change in a large view
-        val shouldCount = when {
-            isSelectEvent -> true // Explicit page selection is almost always a new video/content
-            isContentEvent && isLargeView -> true // Significant content change in large view (fallback)
-            hasPixelData -> hasSignificantPixels && deltaY >= deltaX // Vertical pixel movement
-            hasItemChange -> true // Item index change (adapter scroll)
-            isScrollEvent && isLargeView -> true // Fallback for large views
-            else -> false
-        }
+        val lastToIndex = perAppLastToIndex[packageName] ?: -1
 
-        if (!shouldCount) {
-            if (isScrollEvent || isSelectEvent || (isContentEvent && isLargeView)) {
-                Log.d(TAG, "Scroll skipped: isScroll=$isScrollEvent, isSelect=$isSelectEvent, isContent=$isContentEvent, isLarge=$isLargeView, hasPixels=$hasSignificantPixels, hasChange=$hasItemChange")
+        if (isShortsApp) {
+            val hasIndex = fromIndex != -1 || toIndex != -1
+            if (hasIndex) {
+                val currentIndex = if (toIndex != -1) toIndex else fromIndex
+                val lastIndex = if (lastToIndex != -1) lastToIndex else lastFromIndex
+                if (currentIndex == lastIndex && eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                    // No item change, ignore jitter within the same reel.
+                    return
+                }
+                perAppLastFromIndex[packageName] = fromIndex
+                perAppLastToIndex[packageName] = toIndex
+                Log.d(TAG, "Index changed for $packageName: $lastIndex -> $currentIndex")
+            } else {
+                // Fallback: use scroll delta when index is not reported
+                val deltaX = getScrollDeltaX(event)
+                val deltaY = getScrollDeltaY(event)
+                if (kotlin.math.abs(deltaX) < MIN_SCROLL_DISTANCE && kotlin.math.abs(deltaY) < MIN_SCROLL_DISTANCE) {
+                    return
+                }
             }
-            return
         }
 
-        // 6. Tracker Updates and Debounce
-        perAppLastFromIndex[packageName] = fromIndex
-        if (hasPixelData) {
-            perAppLastScrollX[packageName] = scrollX
-            perAppLastScrollY[packageName] = scrollY
-        }
-        
-        // Debounce: 1.5 seconds minimum between scrolls for Reels/Shorts to avoid double counting
-        val debounceTime = if (isLargeView) 1500L else SCROLL_COUNT_DEBOUNCE_MS
-        val lastScrollTimeRecord = perAppLastScrollTime[packageName] ?: 0L
-        if (currentTime - lastScrollTimeRecord < debounceTime) return
+        // 7. Debounce
+        val lastTime = perAppLastScrollTime[packageName] ?: 0L
+        // Use a shorter debounce for shorts apps since index tracking provides better filtering.
+        val debounceMs = if (isYoutubeContentChanged) 1200L 
+                        else if (isShortsApp) 450L 
+                        else SCROLL_DEBOUNCE_MS
+                        
+        if (currentTime - lastTime < debounceMs) return
 
-        // Commit Scroll Count
+        // 8. Commit
         perAppLastScrollTime[packageName] = currentTime
-        Log.d(TAG, "✓ Scroll MATCHED in $packageName (${AccessibilityEvent.eventTypeToString(event.eventType)})")
+        Log.d(TAG, "SCROLL_COUNTED pkg=$packageName type=${AccessibilityEvent.eventTypeToString(eventType)} fromIndex=$fromIndex")
         updateDynamicLimits(packageName, 1, 0)
     }
 
+    private fun getScrollDeltaX(event: AccessibilityEvent): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaX else 0
+    }
+
+    private fun getScrollDeltaY(event: AccessibilityEvent): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaY else 0
+    }
+        
     private fun checkAllExpirations() {
         synchronized(this) {
             try {
@@ -749,7 +782,7 @@ class ReelAccessibilityService : AccessibilityService() {
                         for (j in 0 until apps.length()) {
                             if (apps.getJSONObject(j).optString("packageName") == packageName) {
                                 val curScroll = limitObj.optInt("currentScrollUsed", 0)
-                                prefs.edit().putInt("flutter.INSTAGRAM_COUNT", curScroll).apply()
+                                prefs.edit().putLong("flutter.INSTAGRAM_COUNT", curScroll.toLong()).apply()
                                 break
                             }
                         }
@@ -761,7 +794,7 @@ class ReelAccessibilityService : AccessibilityService() {
                         for (j in 0 until apps.length()) {
                             if (apps.getJSONObject(j).optString("packageName") == packageName) {
                                 val curScroll = limitObj.optInt("currentScrollUsed", 0)
-                                prefs.edit().putInt("flutter.YOUTUBE_COUNT", curScroll).apply()
+                                prefs.edit().putLong("flutter.YOUTUBE_COUNT", curScroll.toLong()).apply()
                                 break
                             }
                         }
@@ -909,12 +942,12 @@ class ReelAccessibilityService : AccessibilityService() {
             else -> return
         }
 
-        val currentCount = prefs.getInt(countKey, 0)
-        val limit = prefs.getInt(limitKey, 50)
+        val currentCount = prefs.getLong(countKey, 0L).toInt()
+        val limit = prefs.getLong(limitKey, 50L).toInt()
 
         val newCount = currentCount + 1
 
-        prefs.edit().putInt(countKey, newCount).apply()
+        prefs.edit().putLong(countKey, newCount.toLong()).apply()
 
         Log.d(TAG, "[$appType] Count: $newCount / $limit")
 
@@ -948,7 +981,7 @@ class ReelAccessibilityService : AccessibilityService() {
             "youtube" -> "flutter.YOUTUBE_COUNT"
             else -> return
         }
-        prefs.edit().putInt(countKey, 0).apply()
+        prefs.edit().putLong(countKey, 0L).apply()
 
         Log.d(TAG, "Counter reset for $appType")
 

@@ -112,6 +112,9 @@ class _HomeScreenState extends State<HomeScreen> {
         elevation: 0,
         automaticallyImplyLeading: false,
         actions: [
+          // ─── Lives Indicator ───────────────────────
+          _LivesIndicator(livesRemaining: provider.livesRemaining),
+          const SizedBox(width: 8),
           Builder(
             builder: (context) => Padding(
               padding: const EdgeInsets.only(right: 16.0),
@@ -283,6 +286,134 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+//  Lives Indicator Widget
+// ─────────────────────────────────────────────────────────────
+
+class _LivesIndicator extends StatelessWidget {
+  final int livesRemaining;
+
+  const _LivesIndicator({required this.livesRemaining});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => _showLivesInfo(context),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: livesRemaining > 0
+              ? const Color(0xFFFFF0F0)
+              : Colors.grey[100],
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: livesRemaining > 0
+                ? Colors.red[200]!
+                : Colors.grey[300]!,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ...List.generate(3, (i) {
+              final alive = i < livesRemaining;
+              return Padding(
+                padding: const EdgeInsets.only(right: 2),
+                child: Icon(
+                  alive ? Icons.favorite : Icons.favorite_border,
+                  size: 16,
+                  color: alive ? Colors.red[400] : Colors.grey[400],
+                ),
+              );
+            }),
+            const SizedBox(width: 4),
+            Text(
+              '$livesRemaining',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: livesRemaining > 0 ? Colors.red[400] : Colors.grey[400],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showLivesInfo(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.favorite, color: Colors.red, size: 22),
+            SizedBox(width: 8),
+            Text('Daily Lives', style: TextStyle(fontSize: 18)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'You get 3 lives per day.',
+              style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black87),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'When an app is locked, tap "Use Life 🔓" to immediately unlock it — spending 1 life.',
+              style: TextStyle(color: Colors.black54, height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Once all lives are used, locked apps stay locked until the timer expires.',
+              style: TextStyle(color: Colors.black54, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF0F0),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  ...List.generate(3, (i) => Icon(
+                    i < livesRemaining ? Icons.favorite : Icons.favorite_border,
+                    color: i < livesRemaining ? Colors.red[400] : Colors.grey[300],
+                    size: 20,
+                  )),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$livesRemaining of 3 lives left today',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Got it', style: TextStyle(color: Color(0xFF263A96))),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  App Limit Card
+// ─────────────────────────────────────────────────────────────
+
 /// Card widget to display a saved app limit with live countdown
 class _AppLimitCard extends StatefulWidget {
   final AppLimit limit;
@@ -296,6 +427,7 @@ class _AppLimitCard extends StatefulWidget {
 
 class _AppLimitCardState extends State<_AppLimitCard> {
   Timer? _countdownTimer;
+  bool _isUnlocking = false;
 
   @override
   void initState() {
@@ -397,9 +529,131 @@ class _AppLimitCardState extends State<_AppLimitCard> {
     }
   }
 
+  /// Handle "Use Life" button tap
+  Future<void> _handleUseLife(BuildContext context) async {
+    if (_isUnlocking) return;
+
+    final provider = context.read<AppStateProvider>();
+    // Capture both before any async gap
+    final messenger = ScaffoldMessenger.of(context);
+
+    if (!provider.hasLivesLeft) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('No lives left today! App stays locked until timer expires.'),
+          backgroundColor: Colors.red,
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+
+    // Confirm dialog
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.favorite, color: Colors.red, size: 22),
+            SizedBox(width: 8),
+            Text('Use a Life?', style: TextStyle(fontSize: 18)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Use 1 life to unlock "${widget.limit.appNames}" right now?',
+              style: const TextStyle(color: Colors.black87, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            Consumer<AppStateProvider>(
+              builder: (_, p, ignored) => Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF0F0),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    ...List.generate(3, (i) => Icon(
+                      i < p.livesRemaining ? Icons.favorite : Icons.favorite_border,
+                      color: i < p.livesRemaining ? Colors.red[400] : Colors.grey[300],
+                      size: 18,
+                    )),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${p.livesRemaining} → ${p.livesRemaining - 1} lives remaining',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF263A96),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            child: const Text(
+              'Use Life 🔓',
+              style: TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _isUnlocking = true);
+
+    final success = await provider.useLifeToUnlock(widget.limit);
+    // Capture lives count after unlock so we don't need context post-await
+    final livesLeft = provider.livesRemaining;
+    final appName = widget.limit.appNames;
+
+    if (mounted) {
+      setState(() => _isUnlocking = false);
+      if (success) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.lock_open, color: Colors.white),
+                const SizedBox(width: 8),
+                Text('$appName unlocked! $livesLeft lives left.'),
+              ],
+            ),
+            backgroundColor: Colors.green[700],
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      } else {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Failed to unlock. No lives remaining.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final limit = widget.limit;
+    final provider = context.watch<AppStateProvider>();
     final bool showTimeProgress =
         limit.totalTimeLimitMinutes > 0 ||
         (limit.scrollLimit == 0 && limit.totalTimeLimitMinutes == 0);
@@ -507,43 +761,122 @@ class _AppLimitCardState extends State<_AppLimitCard> {
             const Divider(height: 1),
             const SizedBox(height: 12),
 
-            // Lock status indicator with live countdown
+            // ─── Lock status indicator with live countdown ───
             if (limit.isLocked) ...[
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 6,
+                  vertical: 8,
                 ),
                 decoration: BoxDecoration(
                   color: Colors.red[50],
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: Colors.red[200]!, width: 1),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.lock, size: 16, color: Colors.red[400]),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Locked',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.red[400],
-                      ),
-                    ),
-                    const Spacer(),
-                    if (limit.lockEndTime != null) ...[
-                      Icon(Icons.timer, size: 14, color: Colors.red[300]),
-                      const SizedBox(width: 4),
-                      Text(
-                        _formatLockCountdown(limit.lockEndTime!),
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Colors.red[400],
-                          fontWeight: FontWeight.w500,
+                    // Lock header row
+                    Row(
+                      children: [
+                        Icon(Icons.lock, size: 16, color: Colors.red[400]),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Locked',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.red[400],
+                          ),
                         ),
-                      ),
-                    ],
+                        const Spacer(),
+                        if (limit.lockEndTime != null) ...[
+                          Icon(Icons.timer, size: 14, color: Colors.red[300]),
+                          const SizedBox(width: 4),
+                          Text(
+                            _formatLockCountdown(limit.lockEndTime!),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.red[400],
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    // ─── Use Life Button ──────────────────────
+                    SizedBox(
+                      width: double.infinity,
+                      child: provider.hasLivesLeft
+                          ? ElevatedButton.icon(
+                              onPressed: _isUnlocking
+                                  ? null
+                                  : () => _handleUseLife(context),
+                              icon: _isUnlocking
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.favorite,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                              label: Text(
+                                _isUnlocking
+                                    ? 'Unlocking...'
+                                    : 'Use Life to Unlock  (${provider.livesRemaining} left)',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.red[400],
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                elevation: 0,
+                              ),
+                            )
+                          : Container(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.grey[200],
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.favorite_border,
+                                    size: 16,
+                                    color: Colors.grey[500],
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'No lives left — wait for timer to expire',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey[600],
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                    ),
                   ],
                 ),
               ),
@@ -618,6 +951,10 @@ class _AppLimitCardState extends State<_AppLimitCard> {
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+//  Progress Bar
+// ─────────────────────────────────────────────────────────────
+
 /// Progress bar widget showing usage remaining
 class _UsageProgressBar extends StatelessWidget {
   final String label;
@@ -677,6 +1014,10 @@ class _UsageProgressBar extends StatelessWidget {
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+//  Limit Badge
+// ─────────────────────────────────────────────────────────────
+
 class _LimitBadge extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -727,6 +1068,10 @@ class _LimitBadge extends StatelessWidget {
     );
   }
 }
+
+// ─────────────────────────────────────────────────────────────
+//  Small App Icon
+// ─────────────────────────────────────────────────────────────
 
 /// Small icon widget for displaying app icons in limit cards
 class _SmallAppIcon extends StatefulWidget {

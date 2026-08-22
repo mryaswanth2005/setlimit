@@ -8,14 +8,14 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:reel_tracker/screens/permissionpage.dart';
 import 'package:reel_tracker/screens/onboarding_screen01.dart';
 import 'package:reel_tracker/screens/set_app_limit_screen.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
+
 import 'package:reel_tracker/services/method_channel_service.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await MobileAds.instance.initialize();
+
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
