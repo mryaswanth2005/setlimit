@@ -91,6 +91,7 @@ class MainActivity: FlutterActivity() {
     private fun displayRewardedAd(adUnitId: String) {
         Log.d(TAG, "Loading rewarded ad...")
         val adRequest = AdRequest.Builder().build()
+        val lockedPkg = intent?.getStringExtra("lockedAppPackage")
         
         RewardedAd.load(this, adUnitId, adRequest, object : RewardedAdLoadCallback() {
             override fun onAdFailedToLoad(adError: LoadAdError) {
@@ -99,8 +100,10 @@ class MainActivity: FlutterActivity() {
                 runOnUiThread {
                     android.widget.Toast.makeText(this@MainActivity, "Ad failed to load", android.widget.Toast.LENGTH_SHORT).show()
                 }
+                // Ad failed — re-show the lock screen so the app stays locked
                 val resetIntent = Intent(this@MainActivity, OverlayService::class.java)
-                resetIntent.action = "RESET_AD_BUTTON"
+                resetIntent.action = "SHOW_LOCK_SCREEN"
+                resetIntent.putExtra("appType", lockedPkg ?: "")
                 startService(resetIntent)
                 finish()
             }
@@ -111,16 +114,14 @@ class MainActivity: FlutterActivity() {
                 
                 rewardedAd?.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
                     override fun onAdShowedFullScreenContent() {
-                        Log.d(TAG, "Ad shown")
-                        val intent = Intent(this@MainActivity, OverlayService::class.java)
-                        intent.action = "HIDE_LOCK_SCREEN"
-                        startService(intent)
+                        // Lock overlay is already hidden before this Activity was launched.
+                        Log.d(TAG, "Ad shown full screen")
                     }
 
                     override fun onAdDismissedFullScreenContent() {
                         Log.d(TAG, "Ad dismissed")
                         rewardedAd = null
-                        // Send signal to overlay service to unlock
+                        // Send signal to overlay service to unlock and clear lock state
                         val intent = Intent(this@MainActivity, OverlayService::class.java)
                         intent.action = "UNLOCK_AFTER_AD"
                         startService(intent)
@@ -130,9 +131,10 @@ class MainActivity: FlutterActivity() {
                     override fun onAdFailedToShowFullScreenContent(adError: com.google.android.gms.ads.AdError) {
                         Log.e(TAG, "Ad failed to show: ${adError.message}")
                         rewardedAd = null
-                        // Send unlock signal anyway or just hide ad? It might be better to just reset button.
+                        // Ad failed to show — re-lock the app
                         val resetIntent = Intent(this@MainActivity, OverlayService::class.java)
-                        resetIntent.action = "RESET_AD_BUTTON"
+                        resetIntent.action = "SHOW_LOCK_SCREEN"
+                        resetIntent.putExtra("appType", lockedPkg ?: "")
                         startService(resetIntent)
                         finish()
                     }

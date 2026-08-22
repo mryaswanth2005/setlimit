@@ -1,4 +1,4 @@
-﻿package com.setlimit.app
+package com.setlimit.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -114,7 +114,7 @@ class ReelAccessibilityService : AccessibilityService() {
                     isScreenOn = false
                     // Commit any accumulated active time for the current foreground app
                     val pkg = currentForegroundApp
-                    if (pkg != null && pkg != "com.setlimit.app" && pkg != "com.android.launcher" && pkg != "com.android.systemui") {
+                    if (!isSystemOrLauncher(pkg)) {
                         val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
                         if (timeSpentMillis > 0) {
                             updateDynamicLimits(pkg, 0, timeSpentMillis)
@@ -122,11 +122,29 @@ class ReelAccessibilityService : AccessibilityService() {
                     }
                     // Reset start time so idle time is not counted
                     appStartTimeMillis = 0L
+
+                    // Hide the lock screen overlay when the phone screen turns off.
+                    // This prevents the app lock overlay from showing on the system lock screen.
+                    val hideLockIntent = Intent(context ?: this@ReelAccessibilityService, OverlayService::class.java).apply {
+                        action = "HIDE_LOCK_SCREEN"
+                    }
+                    startService(hideLockIntent)
+
+                    // Also hide the counter bubble when screen is off
+                    val hideBubbleIntent = Intent(context ?: this@ReelAccessibilityService, OverlayService::class.java).apply {
+                        action = "HIDE_COUNTER_BUBBLE"
+                    }
+                    startService(hideBubbleIntent)
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    Log.d(TAG, "Screen ON - restarting timer for $currentForegroundApp")
+                    // Screen is on but device may still be locked (keyguard shown).
+                    // We do NOT restart the timer here — wait for ACTION_USER_PRESENT (actual unlock).
+                    Log.d(TAG, "Screen ON - waiting for user to unlock device")
+                }
+                Intent.ACTION_USER_PRESENT -> {
+                    // User has fully unlocked the device. Safe to resume tracking now.
+                    Log.d(TAG, "User PRESENT (device unlocked) - restarting timer for $currentForegroundApp")
                     isScreenOn = true
-                    // Restart the timer from now so sleep/rest time is not counted
                     appStartTimeMillis = System.currentTimeMillis()
                 }
             }
@@ -156,16 +174,16 @@ class ReelAccessibilityService : AccessibilityService() {
             registerReceiver(counterResetReceiver, filter)
         }
 
-        // Register screen on/off receiver to track active usage only
+        // Register screen on/off/unlock receiver to track active usage only.
+        // NOTE: ACTION_USER_PRESENT and ACTION_SCREEN_ON/OFF are protected system broadcasts,
+        // so we register without RECEIVER_NOT_EXPORTED (not needed for system broadcasts).
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)  // Fired when user unlocks the phone
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(screenStateReceiver, screenFilter, RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(screenStateReceiver, screenFilter)
-        }
+        // System-protected broadcasts do not require exported flag.
+        registerReceiver(screenStateReceiver, screenFilter)
 
         val info = AccessibilityServiceInfo().apply {
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
@@ -187,7 +205,7 @@ class ReelAccessibilityService : AccessibilityService() {
                 val rootPkg = rootInActiveWindow?.packageName?.toString()
                 if (rootPkg != null && rootPkg != currentForegroundApp) {
                     val oldForeground = currentForegroundApp
-                    if (oldForeground != null && oldForeground != "com.setlimit.app" && oldForeground != "com.android.launcher" && oldForeground != "com.android.systemui") {
+                    if (!isSystemOrLauncher(oldForeground)) {
                         if (isScreenOn && appStartTimeMillis > 0) {
                             val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
                             if (timeSpentMillis > 0) {
@@ -202,7 +220,7 @@ class ReelAccessibilityService : AccessibilityService() {
                 }
 
                 val pkg = currentForegroundApp
-                if (pkg != null && pkg != "com.setlimit.app" && pkg != "com.android.launcher" && pkg != "com.android.systemui" && isScreenOn) {
+                if (!isSystemOrLauncher(pkg) && isScreenOn) {
                     val now = System.currentTimeMillis()
                     val timeSpent = now - appStartTimeMillis
                     appStartTimeMillis = now
@@ -271,7 +289,7 @@ class ReelAccessibilityService : AccessibilityService() {
                 val packageName = event.packageName?.toString() ?: return
 
                 if (packageName != currentForegroundApp) {
-                    if (currentForegroundApp != null && currentForegroundApp != "com.setlimit.app" && currentForegroundApp != "com.android.launcher" && currentForegroundApp != "com.android.systemui") {
+                    if (!isSystemOrLauncher(currentForegroundApp)) {
                         if (isScreenOn && appStartTimeMillis > 0) {
                             val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
                             if (timeSpentMillis > 0) {
@@ -284,7 +302,7 @@ class ReelAccessibilityService : AccessibilityService() {
                     // Record focus time so we can ignore startup scroll events
                     perAppFocusTime[packageName] = System.currentTimeMillis()
                     
-                    if (packageName != "com.setlimit.app" && packageName != "com.android.launcher" && packageName != "com.android.systemui") {
+                    if (!isSystemOrLauncher(packageName)) {
                         updateDynamicLimits(packageName, 0, 0)
                         
                         // Show counter bubble for this app if it has a limit
@@ -293,7 +311,7 @@ class ReelAccessibilityService : AccessibilityService() {
                             putExtra("appType", packageName)
                         }
                         startService(intent)
-                    } else if (packageName == "com.android.launcher" || packageName == "com.android.systemui") {
+                    } else if (isSystemOrLauncher(packageName)) {
                         // User went to home screen or recents, stop enforcing lock overlay
                         val hideIntent = Intent(this, OverlayService::class.java).apply {
                             action = "HIDE_LOCK_SCREEN"
@@ -342,7 +360,7 @@ class ReelAccessibilityService : AccessibilityService() {
         if (event == null) return
 
         val packageName = event.packageName?.toString() ?: return
-        if (packageName == "com.setlimit.app" || packageName == "com.android.launcher" || packageName == "com.android.systemui") return
+        if (isSystemOrLauncher(packageName)) return
 
         val lowerPkg = packageName.lowercase()
         val isYoutubeApp = lowerPkg.contains("youtube")
@@ -994,7 +1012,7 @@ class ReelAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         Log.d(TAG, "Accessibility Service Interrupted")
         val packageName = currentForegroundApp
-        if (packageName != null && packageName != "com.setlimit.app" && packageName != "com.android.launcher" && packageName != "com.android.systemui") {
+        if (!isSystemOrLauncher(packageName)) {
             if (isScreenOn && appStartTimeMillis > 0) {
                 val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
                 if (timeSpentMillis > 0) {
@@ -1011,7 +1029,7 @@ class ReelAccessibilityService : AccessibilityService() {
             unregisterReceiver(counterResetReceiver)
             unregisterReceiver(screenStateReceiver)
             val packageName = currentForegroundApp
-            if (packageName != null && packageName != "com.setlimit.app" && packageName != "com.android.launcher" && packageName != "com.android.systemui") {
+            if (!isSystemOrLauncher(packageName)) {
                 if (isScreenOn && appStartTimeMillis > 0) {
                     val timeSpentMillis = System.currentTimeMillis() - appStartTimeMillis
                     if (timeSpentMillis > 0) {
@@ -1025,4 +1043,13 @@ class ReelAccessibilityService : AccessibilityService() {
         }
         Log.d(TAG, "Accessibility Service Destroyed")
     }
+
+    private fun isSystemOrLauncher(pkg: String?): Boolean {
+        if (pkg == null) return false
+        if (pkg == "com.setlimit.app" || pkg == "com.android.systemui") return true
+        if (pkg.contains("launcher", ignoreCase = true)) return true
+        if (pkg == "com.mi.android.globallauncher") return true
+        return false
+    }
+
 }

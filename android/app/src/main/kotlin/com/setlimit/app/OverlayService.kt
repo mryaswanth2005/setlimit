@@ -1,6 +1,7 @@
 package com.setlimit.app
 
 import android.app.*
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -106,7 +107,9 @@ class OverlayService : Service() {
                 updateCounterBubble(appType, count, limit)
             }
             else -> {
-                showBubble()
+                // Do NOT show the purple bubble on generic starts.
+                // Counter bubble (showCounterBubble) is shown explicitly via SHOW_COUNTER_BUBBLE.
+                Log.d(TAG, "onStartCommand: no specific action, ignoring")
             }
         }
         return START_STICKY
@@ -879,12 +882,38 @@ class OverlayService : Service() {
     
     private fun showRewardedAd() {
         Log.d(TAG, "Attempting to show rewarded ad...")
-        
+
+        // Do NOT attempt to show an ad if the device is currently locked (keyguard active).
+        // Ads require user interaction and must NOT be triggered on the device lock screen.
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguardManager?.isKeyguardLocked == true) {
+            Log.d(TAG, "Device is locked (keyguard active). Skipping ad display.")
+            // Reset the button so user can try again once they unlock the phone
+            lockView?.let { view ->
+                try {
+                    val buttonContainer = (view as android.widget.LinearLayout).getChildAt(view.childCount - 1) as android.widget.LinearLayout
+                    val button = buttonContainer.getChildAt(0) as TextView
+                    button.text = "Urgent to Unlock ⏰"
+                    button.isEnabled = true
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to reset ad button after keyguard check: ${e.message}")
+                }
+            }
+            return
+        }
+
+        // IMPORTANT: The lock screen is a TYPE_APPLICATION_OVERLAY window that sits on top of
+        // ALL activities including the ad Activity. We MUST hide it BEFORE launching the ad,
+        // otherwise the overlay blocks the ad from being seen by the user.
+        hideLockScreen()
+        Log.d(TAG, "Lock overlay hidden before launching ad Activity")
+
         // Launch MainActivity to handle ad loading and display
         // (Ads must be loaded from Activity context, not Service context)
         val intent = Intent(this@OverlayService, MainActivity::class.java)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         intent.putExtra("showRewardedAd", true)
+        intent.putExtra("lockedAppPackage", lockedAppPackage)
         intent.putExtra("adUnitId", "ca-app-pub-7909975883490602/1335387727")
         startActivity(intent)
     }

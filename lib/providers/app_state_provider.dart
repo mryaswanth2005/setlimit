@@ -20,6 +20,7 @@ const String _livesDateKey = 'daily_lives_date';
 class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   final StorageService _storageService = StorageService();
   final MethodChannelService _channelService = MethodChannelService();
+  bool _backgroundServicesStarted = false;
 
   AppCounter _instagramCounter = AppCounter(
     appType: 'instagram',
@@ -104,30 +105,34 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     _isLoading = false;
     notifyListeners();
 
-    // 2. Defer slower initialization steps to the background
-    Future.microtask(() async {
-      try {
-        // Initialize Services
-        await UsageHistoryService.initialize();
+    // 2. Defer slower initialization steps until after startup has settled.
+    Future<void>.delayed(
+      const Duration(seconds: 5),
+      _startBackgroundInitialization,
+    );
+  }
 
-        // Set up method channel listeners
-        MethodChannelService.onCounterUpdated = _handleCounterUpdate;
-        MethodChannelService.onLimitReached = _handleLimitReached;
-        MethodChannelService.onMidnightReset = _handleMidnightReset;
-        MethodChannelService.onLimitsUpdated = _handleLimitsUpdated;
-        MethodChannelService.initialize();
+  Future<void> _startBackgroundInitialization() async {
+    if (_backgroundServicesStarted) {
+      return;
+    }
+    _backgroundServicesStarted = true;
 
-        // Process any pending history from native side (e.g. from midnight reset)
-        await _processPendingHistory();
+    try {
+      // Initialize services and listeners after the first UI is visible.
+      await UsageHistoryService.initialize();
 
-        // Permissions already checked in early phase.
+      MethodChannelService.onCounterUpdated = _handleCounterUpdate;
+      MethodChannelService.onLimitReached = _handleLimitReached;
+      MethodChannelService.onMidnightReset = _handleMidnightReset;
+      MethodChannelService.onLimitsUpdated = _handleLimitsUpdated;
+      MethodChannelService.initialize();
 
-        // Check if any locked apps should be unlocked
-        await checkAndUnlockApps();
-      } catch (e) {
-        debugPrint('Error during background initialization: $e');
-      }
-    });
+      await _processPendingHistory();
+      await checkAndUnlockApps();
+    } catch (e) {
+      debugPrint('Error during background initialization: $e');
+    }
   }
 
   // ─── Lives System ───────────────────────────
